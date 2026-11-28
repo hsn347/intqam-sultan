@@ -116,20 +116,16 @@ class SkillsTask(BaseTask):
                     skipped_skills.append(f"{skill_name} (تعارض مع السم)")
                     continue
 
-            # التحقق من إمكانية التفعيل الفوري أو عبر التبديل
-            can_activate = status.get("can_activate", False)
-            can_switch = status.get("can_switch_to_set", False)
-
-            if not can_activate and not can_switch:
-                blocked_reason = status.get("switch_blocked_reason") or "غير جاهزة للتفعيل في الطقم الحالي ولا يمكن التبديل"
-                self.log(f"⚠️ المهارة [{skill_name}] غير متاحة للتفعيل: {blocked_reason}")
-                label = "VIP منتهي" if ("منتهي" in blocked_reason or "VIP" in blocked_reason) else "غير جاهزة"
-                skipped_skills.append(f"{skill_name} ({label})")
+            # تفعيل المهارات الموجودة في الطقم النشط حالياً فقط (0 تبديل أطقم / حماية الذهب وبطاقات 501301)
+            if not status.get("is_in_active_set", False) or not status.get("can_activate", False):
+                active_set = status.get("active_set_id", "1")
+                self.log(f"ℹ️ المهارة [{skill_name}] ليست في الطقم النشط حالياً (الطقم {active_set}) — تم التخطي بأمان دون تبديل (0-Network).")
+                skipped_skills.append(f"{skill_name} (خارج الطقم النشط)")
                 continue
 
-            # تفعيل المهارة بأمان مع دعم التبديل التلقائي والرجوع
+            # تفعيل المهارة مباشرة داخل الطقم النشط
             self.log(f"⚡ تفعيل المهارة النشطة [{skill_name}]...")
-            ok, msg = await self.use_lord_skill(resolved_id, auto_revert=True)
+            ok, msg = await self.use_lord_skill(resolved_id, auto_revert=False)
 
             if ok:
                 self.log(f"✅ تم تفعيل المهارة [{skill_name}] بنجاح: {msg}")

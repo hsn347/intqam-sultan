@@ -63,6 +63,22 @@ ALLIANCE_SCI_LIMITS: Dict[int, Tuple[int, int]] = {
     37007: (20, 4), 37008: (20, 4), 37009: (20, 4), 37010: (10, 4), 37011: (10, 5)
 }
 
+# تكلفة التبرع المجاني الفردي (donatetype=1 / juniorUse) من alliance_science_lv.lua: sciid -> (res_id, cost)
+# ثابتة عبر جميع المستويات: "1002"=قمح، "1003"=خشب
+ALLIANCE_SCI_JUNIOR_COST: Dict[int, Tuple[str, int]] = {
+    31001: ("1003", 30000), 31002: ("1002", 30000), 31003: ("1003", 30000), 31004: ("1002", 30000), 31005: ("1002", 30000),
+    32001: ("1003", 50000), 32002: ("1002", 50000), 32003: ("1003", 50000), 32004: ("1002", 50000), 32005: ("1003", 50000),
+    32006: ("1002", 50000), 32007: ("1003", 50000), 32008: ("1002", 50000), 32009: ("1003", 50000), 32010: ("1002", 50000), 32011: ("1002", 50000),
+    33001: ("1003", 70000), 33002: ("1002", 70000), 33003: ("1003", 70000), 33004: ("1002", 70000), 33005: ("1003", 70000),
+    33006: ("1002", 70000), 33007: ("1003", 70000), 33008: ("1002", 70000), 33009: ("1003", 70000), 33010: ("1002", 70000), 33011: ("1002", 70000),
+    34001: ("1003", 90000), 34002: ("1002", 90000), 34003: ("1003", 90000), 34004: ("1002", 90000), 34005: ("1003", 90000),
+    34006: ("1002", 90000), 34007: ("1002", 90000),
+    35001: ("1003", 110000), 35002: ("1002", 110000), 35003: ("1003", 110000), 35004: ("1002", 110000), 35005: ("1002", 110000),
+    36001: ("1002", 130000), 36002: ("1002", 130000), 36003: ("1002", 130000),
+    37001: ("1002", 150000), 37002: ("1002", 150000), 37003: ("1003", 150000), 37004: ("1003", 150000), 37005: ("1002", 150000),
+    37006: ("1002", 150000), 37007: ("1003", 150000), 37008: ("1003", 150000), 37009: ("1002", 150000), 37010: ("1002", 150000), 37011: ("1003", 150000),
+}
+
 
 class AllianceTask(BaseTask):
     """
@@ -99,11 +115,26 @@ class AllianceTask(BaseTask):
 
         return 0
 
+    def _get_science_donate_cost(self, sciid: int) -> Tuple[str, int]:
+        """قراءة نوع وتكلفة مورد التبرع المجاني للتقنية من الجدول الرسمي alliance_science_lv.lua (0ms)."""
+        return ALLIANCE_SCI_JUNIOR_COST.get(int(sciid), ("1002", 0))
+
+    def _can_afford_science_donate(self, sciid: int) -> bool:
+        """فحص الذاكرة الحية فقط (0ms / Read-Only) لتوفر مورد التبرع قبل إرسال 1010/48 لمنع كود 2."""
+        res_id, cost = self._get_science_donate_cost(sciid)
+        if cost <= 0:
+            return True
+        return self.get_resource_balance(res_id) >= cost
+
     def _is_science_donateable(self, item: dict) -> bool:
-        """التحقق من أهلية التقنية للتبرع (0-Network): المستوى والنجوم أقل من الحد الأقصى"""
+        """التحقق من أهلية التقنية للتبرع وتوفر موردها (0-Network): المستوى والنجوم أقل من الحد الأقصى + الرصيد كافٍ"""
         sid = int(item.get('id', 0))
         max_lv, max_star = ALLIANCE_SCI_LIMITS.get(sid, (20, 5))
-        return int(item.get('lv', 0)) < max_lv and int(item.get('star', 0)) < max_star
+        return (
+            int(item.get('lv', 0)) < max_lv
+            and int(item.get('star', 0)) < max_star
+            and self._can_afford_science_donate(sid)
+        )
 
     def _find_recommended_science(self) -> Optional[int]:
         """
@@ -864,10 +895,28 @@ class AllianceTask(BaseTask):
                     self.log(f"📊 الرصيد المتاح للتبرع حالياً: {available_count} تبرع (شريط الانتظار المشغول: {current_cd // 60} دقيقة).")
                     target_sciid = self._find_recommended_science()
                     if not target_sciid:
-                        self.log("ℹ️ جميع تقنيات التحالف مكتملة النجوم وبانتظار ترقية البحث من القائد (R4/R5) — تم التجاوز بأمان.")
+                        science_skip_reason = "لا توجد تقنية مؤهلة للتبرع أو الموارد غير كافية"
+                        self.log(f"ℹ️ {science_skip_reason} — تم التجاوز بأمان (0-Network).")
                     else:
-                        self.log(f"🚀 بدء تنفيذ {available_count} تبرع بالموارد للتقنية #{target_sciid}...")
-                        for i in range(available_count):
+                        res_id, unit_cost = self._get_science_donate_cost(target_sciid)
+                        res_label = "القمح" if res_id == "1002" else "الخشب"
+                        initial_res = self.get_resource_balance(res_id)
+                        affordable_count = (initial_res // unit_cost) if unit_cost > 0 else available_count
+                        planned_count = min(available_count, affordable_count)
+                        if planned_count <= 0:
+                            science_skip_reason = f"رصيد {res_label} غير كافٍ للتبرع ({initial_res:,} < {unit_cost:,})"
+                            self.log(f"ℹ️ {science_skip_reason} — تم التجاوز بأمان (0-Network).")
+                        else:
+                            self.log(f"🚀 بدء تنفيذ {planned_count} تبرع بـ {res_label} للتقنية #{target_sciid} (التكلفة: {unit_cost:,} | المتاح: {initial_res:,})...")
+                        for i in range(planned_count):
+                            if i > 0 and unit_cost > 0:
+                                live_res = self.get_resource_balance(res_id)
+                                est_res = max(0, initial_res - (total_donated_free * unit_cost))
+                                effective_res = min(live_res, est_res)
+                                if effective_res < unit_cost:
+                                    self.log(f"ℹ️ رصيد {res_label} لم يعد كافياً ({effective_res:,} < {unit_cost:,}) بعد {total_donated_free} تبرع — توقف آمن (0-Network).")
+                                    break
+
                             r_donate = await self.safe_query('1010', '48', {
                                 "sciid": target_sciid,
                                 "donatetype": DONATE_TYPE_FREE

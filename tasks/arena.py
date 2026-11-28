@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-python tools/test_task_method.py --email beetoo3@hotmail.com --task arena run
+python tools/test_task_method.py --email zz4@jkl.com --task arena run
 """
 
 from __future__ import annotations
@@ -28,6 +28,9 @@ DAILY_QUEST_TYPE_ARENA = "30"  # معرف مهمة تحدي الحلبة بال�
 TARGET_DAILY_CHALLENGES = 3    # الحد الأقصى المطلوب لإنجاز النشاط اليومي بالكامل (15 نقطة)
 MIN_REQ_CASTLE_LEVEL = 16      # مستوى القلعة / ساحة التدريب الأدنى لدخول الحلبة
 MAX_ROBOT_REFRESH_ATTEMPTS = 3 # الحد الأقصى لمحاولات تحديث الخصوم للبحث عن روبوت لكل معركة
+# حالات الأبطال المسموحة رسمياً في الحلبة (heroSelectBanner.lua:14-19, 56-59 / heroDef.lua:56-62)
+# مسموح: NORMAL(1), BATTLE(4), DEFEND(5), ESCAPE(6) | محظور: DEAD(2), CAPTURED(3), GARRISON(7)
+ARENA_ALLOWED_HERO_STATES = (1, 4, 5, 6)
 
 
 class ArenaTask(BaseTask):
@@ -47,6 +50,71 @@ class ArenaTask(BaseTask):
     def is_active(self) -> bool:
         """المهمة اختيارية وتعتمد على تفعيل المستخدم لها في الواجهة."""
         return bool(self.config.get("enabled", False))
+
+    def _has_defend_formation(self, arena_key: str) -> bool:
+        """
+        فحص الذاكرة الحية فقط (0ms / Read-Only) لمعرفة هل توجد تشكيلة دفاعية معينة
+        في الحلبة المحددة (localArena أو globalArena) مطابقاً لشرط اللعبة الرسمي:
+        ArenaMainViewPanel.lua:252 -> next(self.myInfo.armyInfo)
+        """
+        arena_ctrl = self.get_ctrl("playerArenaCtrl")
+        if not isinstance(arena_ctrl, dict):
+            return False
+        arena_data = arena_ctrl.get(arena_key)
+        if not isinstance(arena_data, dict):
+            return False
+        army_info = arena_data.get("armyInfo")
+        if isinstance(army_info, list):
+            entries = army_info
+        elif isinstance(army_info, dict):
+            entries = list(army_info.values())
+        else:
+            return False
+        for item in entries:
+            if isinstance(item, dict) and self._safe_int(item.get("num"), 0) > 0:
+                return True
+        return False
+
+    def _get_arena_eligible_heroes(self, max_heroes: int) -> List[int]:
+        """
+        قراءة الأبطال المؤهلين للحلبة من الذاكرة الحية فقط (0ms / Read-Only)
+        مطابقاً لمنطق اللعبة الرسمي في heroSelectBanner.lua (gHeroSelectBannerStyle.arena):
+          - المصدر: heroSysCtrl.heroList
+          - الحالات المسموحة: NORMAL(1), BATTLE(4), DEFEND(5), ESCAPE(6)
+          - الحالات المستبعدة (تسبب 856008): DEAD(2), CAPTURED(3), GARRISON(7)
+          - يختار حتى max_heroes (ولو توفر 4 أو 1 أو 0 فقط يُعيد المتاح بأمان).
+        """
+        hero_sys = self.get_ctrl("heroSysCtrl")
+        if not isinstance(hero_sys, dict):
+            return []
+        raw_list = hero_sys.get("heroList")
+        if isinstance(raw_list, dict):
+            entries = list(raw_list.values())
+        elif isinstance(raw_list, list):
+            entries = raw_list
+        else:
+            return []
+
+        eligible = []
+        seen_ids = set()
+        for h in entries:
+            if not isinstance(h, dict):
+                continue
+            hid = self._safe_int(h.get("heroID") or h.get("id"), 0)
+            if hid <= 0 or hid in seen_ids:
+                continue
+            state = self._safe_int(h.get("state"), 0)
+            if state not in ARENA_ALLOWED_HERO_STATES:
+                continue
+            seen_ids.add(hid)
+            quality = self._safe_int(h.get("quality"), 1)
+            level = self._safe_int(h.get("level"), 1)
+            exp = self._safe_int(h.get("level_exp") or h.get("exp"), 0)
+            power = self.get_hero_power(hid, h) if hasattr(self, "get_hero_power") else 0
+            eligible.append((power, quality, level, exp, -hid, hid))
+
+        eligible.sort(reverse=True)
+        return [item[-1] for item in eligible[:max(0, max_heroes)]]
 
     async def run(self) -> TaskResult:
         # ═════════════════════════════════════════════════════════════════════
@@ -145,6 +213,18 @@ class ArenaTask(BaseTask):
             self.log(f"ℹ️ لا توجد محاولات تحدٍ مجانية متبقية في {arena_name} اليوم — تم التجاوز بأمان (0-Network).")
             return TaskResult.skip("لا توجد محاولات مجانية متبقية")
 
+
+        # فحص تعيين تشكيلة دفاعية من الذاكرة الحية قبل استعلام الخصوم أو التحدي (ArenaMainViewPanel.lua:252 / خطأ 852004)
+        if not self._has_defend_formation(arena_key):
+            if claimed_rank_rewards:
+                return TaskResult.ok(
+                    f"تم استلام جوائز ترتيب {arena_name} التراكمية (تخطي التحدي: لا توجد تشكيلة دفاعية معينة)"
+                )
+            self.log(
+                f"ℹ️ لا توجد تشكيلة دفاعية معينة في {arena_name} (armyInfo فارغة بالذاكرة الحية) — تم التجاوز بأمان (0-Network)."
+            )
+            return TaskResult.skip("لا توجد تشكيلة دفاعية معينة في الحلبة")
+
         # ═════════════════════════════════════════════════════════════════════
         # 3.5 بناء أقوى تشكيلة هجوم ديناميكياً (ملء 100% من سعة الحلبة عبر march_capacity)
         # ═════════════════════════════════════════════════════════════════════
@@ -160,18 +240,11 @@ class ArenaTask(BaseTask):
         arena_group = int(my_arena_data.get("arenaGroup", 1) or 1)
         saved_fc = int(my_arena_data.get("fightCapacity", 0) or 0)
 
-        # اختيار أقوى الأبطال المتاحين (بمن فيهم أبطال السور)
+        # اختيار أقوى الأبطال المؤهلين للحلبة من الذاكرة الحية وفق حالات الحلبة الرسمية (1, 4, 5, 6)
+        # لا يُرسل أي بطل ميت(2) أو مأسور(3) أو مرابط(7) لمنع خطأ 856008 نهائياً
         max_heroes = self.get_max_battle_hero_num() if hasattr(self, "get_max_battle_hero_num") else 5
-        avail_heroes = mgr.get_available_heroes(exclude_defend=False)
-        selected_hero_ids = [int(h["hero_id"]) for h in avail_heroes[:max_heroes] if int(h.get("hero_id", 0)) > 0]
-        if selected_hero_ids:
-            hero_info = [{"heroID": hid} for hid in selected_hero_ids]
-        else:
-            hero_info = saved_heroes if isinstance(saved_heroes, list) else []
-            selected_hero_ids = [
-                int(h.get("heroID") or h.get("id") or 0)
-                for h in hero_info if isinstance(h, dict) and int(h.get("heroID") or h.get("id") or 0) > 0
-            ]
+        selected_hero_ids = self._get_arena_eligible_heroes(max_heroes)
+        hero_info = [{"heroID": hid} for hid in selected_hero_ids]
 
         # حساب سعة الحلبة الحقيقية (is_arena=True يستثني برج السديم مطابقاً للعبة)
         arena_cap = int(get_march_capacity(live_mem, hero_ids=selected_hero_ids or None, is_arena=True) or 0)
@@ -201,17 +274,24 @@ class ArenaTask(BaseTask):
                 total_arena_soldiers += take
                 remaining_cap -= take
 
-        # احتياطي: إذا لم يوجد جنود بالداخل لحظياً نستخدم التشكيلة المحفوظة إن وجدت
+        # احتياطي: إذا لم يوجد جنود بالداخل لحظياً نستخدم التشكيلة المحفوظة مقصوصة على سعة الحلبة (ArenaTeamSetViewPanel.lua:488)
         if not army_info:
             if isinstance(saved_army, list) and len(saved_army) > 0:
-                army_info = saved_army
+                rem_saved = arena_cap if arena_cap > 0 else float("inf")
                 for itm in saved_army:
+                    if rem_saved <= 0:
+                        break
                     if isinstance(itm, dict):
                         sid = int(itm.get("id") or 0)
                         num = int(itm.get("num") or 0)
-                        dynamic_army_power += num * mgr._get_soldier_combat_power(sid, sid % 100)
-                        total_arena_soldiers += num
-            else:
+                        take = int(min(num, rem_saved)) if sid > 0 and num > 0 else 0
+                        if take > 0:
+                            army_info.append({"id": sid, "num": take})
+                            dynamic_army_power += take * mgr._get_soldier_combat_power(sid, sid % 100)
+                            total_arena_soldiers += take
+                            if rem_saved != float("inf"):
+                                rem_saved -= take
+            if not army_info:
                 self.log("ℹ️ لا توجد قوات متاحة ولا تشكيلة حلبة محفوظة — تم التجاوز بأمان.")
                 return TaskResult.skip("لا توجد قوات لتشكيل جيش الحلبة")
 

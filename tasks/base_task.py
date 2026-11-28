@@ -2800,11 +2800,21 @@ class BaseTask(ABC):
             self.log(f"⚠️ [مهارات اللورد] تم إلغاء طلب التبديل إلى الطقم {target_set} لعدم استيفاء الشروط: {reason}")
             return False, f"تعذر التبديل إلى الطقم {target_set}: {reason}"
 
+        # 0-Network Gold Guard (skillViewPanel.lua:112-125 / constValue.lua:60):
+        # التبديل يستهلك بطاقة 501301 وإلا يخصم 1000 ذهب — يُمنع التبديل عند عدم توفر البطاقة
+        bag = self.get_ctrl("backpackCtrl")
+        tool_val = bag.get("501301", 0) if isinstance(bag, dict) else 0
+        tool_cnt = self._safe_int(tool_val.get("count", 0) if isinstance(tool_val, dict) else tool_val, 0)
+        if tool_cnt <= 0:
+            msg = "لا تتوفر بطاقة إعادة ضبط المهارات (501301) في الحقيبة — تم إلغاء التبديل لحماية الذهب (1000 ذهب)."
+            self.log(f"🛡️ [مهارات اللورد] {msg}")
+            return False, msg
+
         self.log(f"🔄 [مهارات اللورد] إرسال طلب التبديل إلى طقم المهارات {target_set}...")
         resp = await self.safe_query(
             CMD_LORD_MODULE,
             REQ_LORD_SKILL_SWITCH,
-            {"setID": int(target_set) if target_set.isdigit() else target_set},
+            {"setID": target_set},
             min_delay=0.4,
             max_delay=0.8,
         )

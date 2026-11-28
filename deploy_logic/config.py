@@ -243,6 +243,7 @@ def call_internal_api(
     method: str,
     path: str,
     timeout: int = 20,
+    json_body: Optional[Dict[str, Any]] = None,
 ) -> str:
     """تنفيذ طلب HTTP محلي على الباك إند داخل السيرفر عبر curl مع ترويسة الحماية الداخلية إن وجدت."""
     clean_path = path if path.startswith("/") else f"/{path}"
@@ -251,7 +252,11 @@ def call_internal_api(
     token_hdr = ""
     if cfg.internal_api_secret:
         token_hdr = f"-H {shlex.quote(f'X-Internal-Token: {cfg.internal_api_secret}')} "
-    cmd = f"curl -s -m {max(5, timeout - 3)} {method_flag}{token_hdr}{shlex.quote(url)} || true"
+    body_flags = ""
+    if json_body is not None:
+        raw_json = json.dumps(json_body, ensure_ascii=False)
+        body_flags = f"-H 'Content-Type: application/json' -d {shlex.quote(raw_json)} "
+    cmd = f"curl -s -m {max(5, timeout - 3)} {method_flag}{token_hdr}{body_flags}{shlex.quote(url)} || true"
     return ssh_run(client, cmd, timeout=timeout)
 
 

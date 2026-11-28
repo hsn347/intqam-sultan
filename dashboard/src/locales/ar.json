@@ -369,7 +369,7 @@
     "allianceTreasureHelpOthers": "مساعدة أعضاء التحالف",
     "tactics_hall": "قاعة التكتيكات",
     "watermill": "طاحونة الماء",
-    "fountain": "نافورة الأمنيات",
+    "fountain": "نافورة الكنوز",
     "material_workshop": "ورشة المواد",
     "caravan": "القافلة التجارية",
     "port_delegate": "الميناء العسكري",
@@ -454,7 +454,7 @@
     "battle": "معركة",
     "development": "تنمية",
     "help": "مساعدة",
-    "fountainOfWishes": "نافورة الأمنيات الملكية",
+    "fountainOfWishes": "نافورة الكنوز",
     "selectedResources": "الموارد المحددة",
     "countOfTotalResources": "{{active}} من {{total}} موارد",
     "allowGoldPurchase": "السماح بالشراء بالذهب",
@@ -612,6 +612,10 @@
     "arena": {
       "title": "تحدي الحلبة",
       "desc": "خوض 3 تحديات يومية ضد أضعف الخصوم واستلام جوائز الترتيب التراكمية",
+      "defenseNotice": "يجب تحديد التشكيلة الدفاعية داخل اللعبة",
+      "modeLabel": "نمط التنفيذ:",
+      "modeDaily": "النشاط اليومي فقط (3/3)",
+      "modePerCycle": "تحدي واحد كل دورة",
       "typeLabel": "نوع الحلبة:",
       "kingdom": "حلبة المملكة (يومياً)",
       "global": "حلبة العالم (الأحد تلقائياً)"

@@ -216,7 +216,7 @@ function Stepper({
             }
           }}
           style={{ width: '100%', minWidth: 0, border: 'none', background: 'transparent', boxShadow: 'none' }}
-          className="bg-transparent selection:bg-primary-500/40 px-0 border-0 outline-none font-mono font-bold text-primary-400 text-base sm:text-[13px] text-center cursor-text task-stepper-input"
+          className="bg-transparent selection:bg-primary-500/40 px-0 border-0 outline-none font-mono font-bold text-primary-400 sm:text-[13px] text-base text-center cursor-text task-stepper-input"
         />
 
         {/* Formatted label overlay when blurred */}
@@ -284,9 +284,9 @@ const TaskAccordionContext = React.createContext<TaskAccordionContextValue>({
 
 /** صف مهمة متوافق مع الجوال: التفعيل منفصل عن فتح الخيارات + شارة ملخص ذكية */
 function TaskRow({
-  id, img, emoji, label, summary, summaryTone = 'default', enabled, onToggle, children, comingSoon = true, badge, alwaysOpen = false,
+  id, img, emoji, label, desc, summary, summaryTone = 'default', enabled, onToggle, children, comingSoon = true, badge, alwaysOpen = false,
 }: {
-  id?: string; img?: string; emoji?: string; label: string;
+  id?: string; img?: string; emoji?: string; label: string; desc?: React.ReactNode;
   summary?: React.ReactNode; summaryTone?: 'default' | 'accent' | 'warning';
   enabled: boolean; onToggle: (v: boolean) => void;
   children?: React.ReactNode; comingSoon?: boolean; badge?: React.ReactNode; alwaysOpen?: boolean;
@@ -369,10 +369,15 @@ function TaskRow({
                 </span>
               )}
             </div>
+            {desc && (
+              <div className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
+                {desc}
+              </div>
+            )}
             {hasOptions && !comingSoon && !alwaysOpen && summary && (
               <div
                 className={clsx(
-                  'text-[11px] leading-snug truncate',
+                  'text-[11px] truncate leading-snug',
                   summaryTone === 'warning'
                     ? 'text-amber-600 dark:text-amber-400'
                     : enabled
@@ -492,14 +497,19 @@ const WATERMILL_RESOURCES = [
   { key: 'diamond', img: '/images/watermill/uretimkuvars.png', resKey: 'resources.diamond' },
 ]
 
-const FOUNTAIN_RESOURCES = [
-  { key: 'food',    resKey: 'resources.food',    img: '/images/fountain/food.png' },
-  { key: 'wood',    resKey: 'resources.wood',    img: '/images/fountain/wood.png' },
-  { key: 'iron',    resKey: 'resources.iron',    img: '/images/fountain/iron.png' },
-  { key: 'coal',    resKey: 'resources.coal',     img: '/images/fountain/coal.png' },
-  { key: 'diamond', resKey: 'resources.diamond', img: '/images/fountain/diamond.png' },
-  { key: 'crystal', resKey: 'resources.crystal', img: '/images/resources/mkuvars.png' },
-] as const
+const FOUNTAIN_RESOURCES: readonly {
+  key: string
+  aliases: readonly string[]
+  resKey: string
+  img: string
+}[] = [
+  { key: 'food',    aliases: ['food'],                        resKey: 'resources.food',    img: '/images/fountain/food.png' },
+  { key: 'wood',    aliases: ['wood'],                        resKey: 'resources.wood',    img: '/images/fountain/wood.png' },
+  { key: 'iron',    aliases: ['iron'],                        resKey: 'resources.iron',    img: '/images/fountain/iron.png' },
+  { key: 'steel',   aliases: ['steel', 'coal'],               resKey: 'resources.steel',   img: '/images/fountain/steel.png' },
+  { key: 'silver',  aliases: ['silver', 'mithril', 'diamond'], resKey: 'resources.silver', img: '/images/fountain/silver.png' },
+  { key: 'crystal', aliases: ['crystal'],                     resKey: 'resources.crystal', img: '/images/fountain/crystal.png' },
+]
 
 const WATERMILL_BOOST_RESOURCES = [
   { key: 'food',   resKey: 'resources.food',   img: '/images/boosts/icon_building_up_food.png' },
@@ -1191,7 +1201,7 @@ function TaskTabContentInner({
                 <div
                   key={key}
                   className={clsx(
-                    'flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 border rounded-xl',
+                    'flex justify-between items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 border rounded-xl',
                     isOn
                       ? 'bg-primary-500/10 border-primary-500/40'
                       : 'bg-gray-50 dark:bg-white/[0.04] border-gray-200 dark:border-white/10'
@@ -1785,7 +1795,7 @@ function TaskTabContentInner({
                     placeholder="1 - 1199"
                     value={targetX != null && Number(targetX) > 0 ? String(targetX) : ''}
                     onChange={e => handleCoordChange('target_x', e.target.value)}
-                    className="text-base sm:text-sm"
+                    className="sm:text-sm text-base"
                     style={{
                       width: '100%',
                       height: '32px',
@@ -1812,7 +1822,7 @@ function TaskTabContentInner({
                     placeholder="1 - 1199"
                     value={targetY != null && Number(targetY) > 0 ? String(targetY) : ''}
                     onChange={e => handleCoordChange('target_y', e.target.value)}
-                    className="text-base sm:text-sm"
+                    className="sm:text-sm text-base"
                     style={{
                       width: '100%',
                       height: '32px',
@@ -1950,7 +1960,7 @@ function TaskTabContentInner({
                       key={p.id}
                       type="button"
                       className={clsx(
-                        'flex flex-col sm:flex-row items-center gap-1 sm:gap-2 px-1 sm:px-2.5 py-1.5 sm:py-2 rounded-xl min-h-[44px] text-center sm:text-start select-none task-pet-btn',
+                        'flex sm:flex-row flex-col items-center gap-1 sm:gap-2 px-1 sm:px-2.5 py-1.5 sm:py-2 rounded-xl min-h-[44px] text-center sm:text-start select-none task-pet-btn',
                         isSelected
                           ? 'border-[1.5px] border-primary-500/80 bg-primary-500/15 text-primary-600 dark:text-primary-300 ring-1 ring-primary-500/40 font-semibold'
                           : 'border border-gray-200 dark:border-white/10 bg-gray-50/70 dark:bg-white/[0.03] text-gray-700 dark:text-gray-300 font-normal'
@@ -1981,16 +1991,19 @@ function TaskTabContentInner({
         {(() => {
           const ft = cfg.fountain || {
             enabled: false,
-            resources: ['food', 'wood', 'iron', 'coal', 'diamond', 'crystal'],
+            resources: ['food', 'wood', 'iron', 'steel', 'silver', 'crystal'],
             gold_times: 0,
           }
           const selectedRes: string[] = Array.isArray(ft.resources) ? ft.resources : []
-          const activeResCount = FOUNTAIN_RESOURCES.filter(r => selectedRes.includes(r.key)).length
+          const isFountainResSelected = (item: (typeof FOUNTAIN_RESOURCES)[number]) =>
+            item.aliases.some(alias => selectedRes.includes(alias))
+          const activeResCount = FOUNTAIN_RESOURCES.filter(isFountainResSelected).length
 
-          const toggleRes = (key: string) => {
-            const next = selectedRes.includes(key)
-              ? selectedRes.filter(k => k !== key)
-              : [...selectedRes, key]
+          const toggleRes = (item: (typeof FOUNTAIN_RESOURCES)[number]) => {
+            const cleaned = selectedRes.filter(k => !item.aliases.includes(k))
+            const next = isFountainResSelected(item)
+              ? cleaned
+              : [...cleaned, item.key]
             update('fountain', { resources: next })
           }
 
@@ -2056,21 +2069,21 @@ function TaskTabContentInner({
                   {/* شبكة بطاقات الموارد الستة */}
                   <div className="gap-2 grid grid-cols-3 sm:grid-cols-6">
                     {FOUNTAIN_RESOURCES.map(r => {
-                      const isSelected = selectedRes.includes(r.key)
+                      const isSelected = isFountainResSelected(r)
                       return (
                         <button
                           key={r.key}
                           type="button"
                           className={clsx('task-fountain-card', isSelected ? 'selected' : 'unselected')}
-                          onClick={() => toggleRes(r.key)}
+                          onClick={() => toggleRes(r)}
                         >
                           <div className={clsx('task-fountain-icon-box', isSelected ? 'selected' : 'unselected')}>
                             <img
                               src={r.img}
                               alt={t(r.resKey)}
                               style={{
-                                width: '22px',
-                                height: '22px',
+                                width: '26px',
+                                height: '26px',
                                 objectFit: 'contain',
                                 opacity: isSelected ? 1 : 0.6,
                               }}
@@ -2305,7 +2318,7 @@ function TaskTabContentInner({
                 {t('tasks.cureWoundedModeLabel', 'نمط علاج المصابين:')}
               </span>
               <div
-                className="gap-1.5 grid grid-cols-1 sm:inline-flex p-1 w-full sm:w-auto"
+                className="sm:inline-flex gap-1.5 grid grid-cols-1 p-1 w-full sm:w-auto"
                 style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}
               >
                 <button
@@ -2364,6 +2377,7 @@ function TaskTabContentInner({
           emoji="🏟️"
           img="/images/daily/icon_build_121.png"
           label={t('tasks.arena.title', 'تحدي الحلبة')}
+          desc={t('tasks.arena.defenseNotice')}
           summary={`${ar.mode === 'per_cycle' ? t('tasks.summaryCycleShort', 'كل دورة') : t('tasks.summaryDailyShort', 'يومي')} • ${ar.arena_type === 'global' ? t('tasks.summaryGlobalShort', 'العالم') : t('tasks.summaryKingdomShort', 'المملكة')}`}
           enabled={Boolean(ar.enabled)}
           onToggle={toggle('arena' as any)}
@@ -2375,7 +2389,7 @@ function TaskTabContentInner({
                 {t('tasks.arena.modeLabel', 'نمط التنفيذ:')}
               </span>
               <div
-                className="gap-1.5 grid grid-cols-2 sm:inline-flex p-1 w-full sm:w-auto"
+                className="sm:inline-flex gap-1.5 grid grid-cols-2 p-1 w-full sm:w-auto"
                 style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}
               >
                 <button
@@ -2420,7 +2434,7 @@ function TaskTabContentInner({
                 {t('tasks.arena.typeLabel', 'نوع الحلبة:')}
               </span>
               <div
-                className="gap-1.5 grid grid-cols-2 sm:inline-flex p-1 w-full sm:w-auto"
+                className="sm:inline-flex gap-1.5 grid grid-cols-2 p-1 w-full sm:w-auto"
                 style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}
               >
                 <button
@@ -2491,7 +2505,7 @@ function TaskTabContentInner({
                 {t('tasks.command_hall.modeLabel', 'نمط التنفيذ')}
               </span>
               <div
-                className="gap-1.5 grid grid-cols-1 sm:inline-flex p-1 w-full sm:w-auto"
+                className="sm:inline-flex gap-1.5 grid grid-cols-1 p-1 w-full sm:w-auto"
                 style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}
               >
                 <button
@@ -2965,7 +2979,7 @@ function TaskTabContentInner({
                         <button
                           key={b.key}
                           type="button"
-                          className={clsx('relative flex flex-col justify-center items-center p-2 rounded-xl cursor-pointer min-w-0 task-support-bld-card', isSelected ? 'selected' : 'unselected')}
+                          className={clsx('relative flex flex-col justify-center items-center p-2 rounded-xl min-w-0 cursor-pointer task-support-bld-card', isSelected ? 'selected' : 'unselected')}
                           onClick={() => toggleTargetBuilding(b.key)}
                           style={{
                             background: isSelected
@@ -2981,11 +2995,11 @@ function TaskTabContentInner({
                           <img
                             src={b.img}
                             alt={t(b.nameKey)}
-                            className="w-11 h-10 sm:w-12 sm:h-11 object-contain shrink-0 select-none"
+                            className="w-11 sm:w-12 h-10 sm:h-11 object-contain select-none shrink-0"
                           />
 
                           <span
-                            className="mt-1 w-full text-center leading-tight text-[11px] sm:text-xs truncate task-support-bld-name"
+                            className="mt-1 w-full text-[11px] sm:text-xs text-center truncate leading-tight task-support-bld-name"
                             style={{
                               color: isSelected ? '#f0fdf4' : '#9ca3af',
                               fontWeight: isSelected ? 600 : 500,
@@ -3476,7 +3490,7 @@ function TaskTabContentInner({
             <div>
               <select
                 value={sh.duration || '8h'}
-                className="text-base sm:text-xs task-shield-select"
+                className="sm:text-xs text-base task-shield-select"
                 onChange={e => update('shield', { duration: e.target.value as typeof sh.duration })}
                 style={{
                   width: '100%',

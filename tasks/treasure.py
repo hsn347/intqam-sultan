@@ -32,10 +32,30 @@ class TreasureTask(BaseTask):
     name = "fountain"
     alias = "treasure_hunt"
 
+    def _has_wishing_well_building(self) -> bool:
+        """فحص الذاكرة الحية فقط (0ms / Read-Only) للتأكد من تشييد مبنى نافورة الكنوز (bid=114)."""
+        city = self.get_ctrl("cityCtrl")
+        if not isinstance(city, dict):
+            return False
+        blist = city.get("blist")
+        if not isinstance(blist, list):
+            return False
+        for item in blist:
+            if not isinstance(item, dict):
+                continue
+            binfo = item.get("binfo", item)
+            if isinstance(binfo, dict) and str(binfo.get("bid", "")) == "114" and self._safe_int(binfo.get("lv"), 0) >= 1:
+                return True
+        return False
+
     async def can_run(self) -> Tuple[bool, str]:
         ok, reason = await super().can_run()
         if not ok:
             return False, reason
+
+        # 0. فحص وجود مبنى نافورة الكنوز (bid=114) في الذاكرة الحية (treviFountainAuxiliary.lua:75)
+        if not self._has_wishing_well_building():
+            return False, "مبنى نافورة الكنوز (114) غير مشيّد في القلعة بعد"
 
         # 1. فحص وجود بيانات treviFountain في الذاكرة الحية (0 طلب شبكي)
         trevi_data = self.get_ctrl("treviFountainCtrl")
@@ -52,20 +72,18 @@ class TreasureTask(BaseTask):
         return True, ""
 
     def _get_target_resources(self) -> List[Tuple[int, str]]:
-        """تصفية الموارد المراد سحبها وفق قائمة الموارد المحددة من المستخدم"""
+        """تصفية الموارد المراد سحبها وفق قائمة الموارد المحددة من المستخدم ومستوى القلعة"""
         user_res = self.config.get("resources", [])
         if not user_res or not isinstance(user_res, list):
-            # إذا لم يُحدد المستخدم موارد، يتم سحب الموارد الستة كاملة افتراضياً
-            return [(r_id, r_name) for r_id, r_name, _ in FOUNTAIN_RESOURCES]
-
-        user_keys = {str(k).lower().strip() for k in user_res}
-        targets = []
-        for r_id, r_name, aliases in FOUNTAIN_RESOURCES:
-            if any(alias in user_keys for alias in aliases):
-                targets.append((r_id, r_name))
-
-        # في حال حدد المستخدم قائمة فارغة أو غير متطابقة، نعتمد الموارد الستة
-        raw_targets = targets or [(r_id, r_name) for r_id, r_name, _ in FOUNTAIN_RESOURCES]
+            # إذا لم يُحدد المستخدم موارد، نمرر الموارد الستة لفلتر مستوى القلعة أدناه
+            raw_targets = [(r_id, r_name) for r_id, r_name, _ in FOUNTAIN_RESOURCES]
+        else:
+            user_keys = {str(k).lower().strip() for k in user_res}
+            targets = []
+            for r_id, r_name, aliases in FOUNTAIN_RESOURCES:
+                if any(alias in user_keys for alias in aliases):
+                    targets.append((r_id, r_name))
+            raw_targets = targets or [(r_id, r_name) for r_id, r_name, _ in FOUNTAIN_RESOURCES]
 
         # 🛡️ فلترة استباقية صارمة وفق مستوى القلعة (0-Network Pre-flight):
         # مطابقة لدالة treviFountainAuxiliary:handleData الرسمية لمنع إرسال طلبات فاشلة بكود 7
@@ -88,6 +106,9 @@ class TreasureTask(BaseTask):
         gold_times_per_res = max(0, int(self.config.get("gold_times", 0)))
 
         target_resources = self._get_target_resources()
+        if not target_resources:
+            self.log(f"ℹ️ الموارد المحددة في الإعدادات غير مفتوحة لمستوى القلعة الحالي (Lv.{self.castle_level}) — تم التخطي بأمان (0-Network).")
+            return TaskResult.skip("الموارد المحددة غير مفتوحة لمستوى القلعة الحالي")
         res_names_str = "، ".join([name for _, name in target_resources])
         self.log(f"💎 الموارد المحددة للسحب ({len(target_resources)}/6): [{res_names_str}]")
         self.log(f"🎁 سحبات مجانية متاحة: {free_times} | حد السحب بالذهب لكل مورد: {gold_times_per_res}")
@@ -99,9 +120,10 @@ class TreasureTask(BaseTask):
         # ═════════════════════════════════════════════════════════════════════
         # المرحلة 1: إنهاء كافة السحبات المجانية المتاحة للموارد المختارة
         # ═════════════════════════════════════════════════════════════════════
-        while free_times > 0:
+        free_active_res = list(target_resources)
+        while free_times > 0 and free_active_res:
             draw_in_cycle = 0
-            for res_id, res_name in target_resources:
+            for res_id, res_name in list(free_active_res):
                 if free_times <= 0:
                     break
 
@@ -129,14 +151,20 @@ class TreasureTask(BaseTask):
                 elif err == "45001":  # حد السحب المجاني نفد لهذا المورد
                     self.log(f"  ⏭️ [مجاني][{res_name}] نفدت السحبات المجانية لهذا المورد.")
                     results.append({"resource": res_name, "mode": "free", "skipped": True, "reason": "gold_limit"})
+                    if (res_id, res_name) in free_active_res:
+                        free_active_res.remove((res_id, res_name))
 
                 elif err in ("45004", "7"):  # المورد غير مفتوح لهذا المستوى
                     self.log(f"  ⏭️ [{res_name}] المورد غير مفتوح لمستوى القلعة الحالي.")
                     results.append({"resource": res_name, "mode": "free", "skipped": True, "reason": "not_open"})
+                    if (res_id, res_name) in free_active_res:
+                        free_active_res.remove((res_id, res_name))
 
                 else:
                     self.log(f"  ❌ [{res_name}] كود خطأ غير متوقع: err={err}")
                     results.append({"resource": res_name, "mode": "free", "success": False, "err": err})
+                    if (res_id, res_name) in free_active_res:
+                        free_active_res.remove((res_id, res_name))
 
             # إذا لم يتمكن من سحب أي مورد في الدورة، نتوقف لمنع التكرار اللانهائي
             if draw_in_cycle == 0:

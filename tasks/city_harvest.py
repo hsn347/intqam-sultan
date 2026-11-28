@@ -123,8 +123,8 @@ class CityHarvestTask(BaseTask):
             res_name = b["res"]
             curres_val = b["curres"]
 
-            # تطبيق الفاصل الزمني البشري الآمن محلياً داخل البوت (من 0.4 إلى 0.6 ثانية)
-            await asyncio.sleep(random.uniform(0.4, 0.6))
+            # تطبيق الفاصل الزمني البشري الآمن محلياً داخل البوت (من 1.2 إلى 2.5 ثانية)
+            await asyncio.sleep(random.uniform(0.8, 1.2))
 
             # إرسال حزمة اللعبة الأصلية الصافية فقط دون أي زيادات وبأنواع عددية مطابقة لبروتوكول السيرفر:
             # CMD 1001 (CMD_CITY_MODULE) / SUBCMD 8 (REQ_COLLECT_RES)

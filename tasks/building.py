@@ -569,9 +569,9 @@ class BuildingTask(BaseTask):
         """
         now_ts = time.time()
 
-        # 1. فحص الـ VIP وسريانه من lordInfoCtrl.vip (VIP >= 2 نشط فقط يمنح الطابور الثاني 1201 مجاناً)
+        # 1. فحص الـ VIP وسريانه من lordInfoCtrl.vip (vip.lua:701 / buffDef.lua:62: امتياز FREE_SECOND_BUILD_QUEUE يبدأ من VIP >= 14 فقط)
         vip_active, vip_lv = self._is_vip_active()
-        if vip_active and vip_lv >= 2:
+        if vip_active and vip_lv >= 14:
             self.max_build_slots = 2
             return 2
 
@@ -1195,6 +1195,8 @@ class BuildingTask(BaseTask):
                 allocated_qtype = "1200" if "1200" not in self.active_queues else "1201"
                 self.sync_in_memory_upgrade(allocated_qtype, bid_str, target_lv, str(target_index), cost_time, cost_res)
                 return True, msg, allocated_qtype
+            elif err in ("1001", "1008"):
+                return False, f"طوابير البناء ممتلئة بالسيرفر لـ {b_name}", None
             else:
                 return False, f"فشل أمر تشييد {b_name} (خطأ: {err})", None
 
@@ -1712,6 +1714,11 @@ class BuildingTask(BaseTask):
                         await asyncio.sleep(random.uniform(0.5, 0.9))
                     else:
                         actions_taken.append(up_msg)
+                        if "طوابير" in up_msg:
+                            self.max_build_slots = len(self.active_queues)
+                            max_slots = self.max_build_slots
+                            free_slots = 0
+                            break
 
                 if upgraded_in_pass == 0 or free_slots <= 0:
                     break
@@ -1720,7 +1727,7 @@ class BuildingTask(BaseTask):
 
         # ── 5. حلقة المباني الداعمة والمعسكرات (R3: Fallback & Supportive Buildings) ──
         active_queues = await self.refresh_active_queues()
-        free_slots = max(0, max_slots - len(active_queues))
+        free_slots = max(0, min(max_slots, self.max_build_slots) - len(active_queues))
 
         if do_buildings and free_slots > 0 and not check_only:
             support_cands = self.get_eligible_supportive_candidates()

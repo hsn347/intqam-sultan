@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import copy
 import gc
+import importlib
 import json
 import logging
 import os
@@ -104,6 +105,208 @@ REGISTERED_TASKS = [
     PortTask,
     DailyQuestTask,
 ]
+
+# ═════════════════════════════════════════════════════════════════════════════
+# التحديث الساخن الآمن للمهام (Safe Zero-Downtime Task Hot-Reload)
+# ═════════════════════════════════════════════════════════════════════════════
+
+_HOT_RELOAD_LOCK = threading.Lock()
+_ORIG_CIRCUIT_BREAKER_ERR = ConnectionCircuitBreakerError
+_TASKS_DIR = os.path.join(_ROOT_DIR, "tasks")
+
+_TASK_DEPENDENTS: Dict[str, List[str]] = {
+    "train": ["daily_train"],
+    "march_capacity": ["explore_ruins"],
+    "march_manager": [
+        "gather_speed_buff",
+        "escort_treasure",
+        "hunt_monsters",
+        "gather_resources",
+        "explore_ruins",
+        "resource_help",
+    ],
+}
+
+_PRIORITY_ORDER: List[str] = ["base_task", "train", "march_capacity", "march_manager"]
+
+
+def _resolve_task_stem(raw: str) -> str:
+    s = (raw or "").strip().replace("\\", "/")
+    if s.startswith("tasks/"):
+        s = s[len("tasks/"):]
+    elif s.startswith("tasks."):
+        s = s[len("tasks."):]
+    if s.endswith(".py"):
+        s = s[:-3]
+    if s.lower() == "all":
+        return "all"
+    for cls in list(REGISTERED_TASKS):
+        c_name = getattr(cls, "name", "")
+        c_alias = getattr(cls, "alias", "")
+        if s in (c_name, c_alias) and cls.__module__.startswith("tasks."):
+            return cls.__module__.split(".", 1)[1]
+    return s
+
+
+def _collect_all_task_stems(include_exclude_manager: bool = False) -> List[str]:
+    stems: List[str] = []
+    if not os.path.isdir(_TASKS_DIR):
+        return stems
+    for fname in sorted(os.listdir(_TASKS_DIR)):
+        if not fname.endswith(".py") or fname == "__init__.py":
+            continue
+        stem = fname[:-3]
+        if stem == "exclude_manager" and not include_exclude_manager:
+            continue
+        stems.append(stem)
+    return stems
+
+
+def _order_stems_topologically(stems: Set[str]) -> List[str]:
+    ordered: List[str] = []
+    for p in _PRIORITY_ORDER:
+        if p in stems:
+            ordered.append(p)
+    for s in sorted(stems):
+        if s not in ordered:
+            ordered.append(s)
+    return ordered
+
+
+def reload_task_modules(targets: Optional[List[str]] = None) -> Dict[str, Any]:
+    """
+    إعادة تحميل ساخنة (Hot-Reload) لملف مهمة واحد أو عدة ملفات مهام (أو الكل)
+    دون إيقاف أي قلعة أو قطع أي اتصال TCP حي.
+    """
+    t0 = time.perf_counter()
+    raw_targets = [t for t in (targets or []) if str(t).strip()]
+    normalized = [_resolve_task_stem(str(t)) for t in raw_targets]
+    reload_all = (not normalized) or ("all" in normalized)
+
+    requested_stems: Set[str] = set()
+    if reload_all:
+        requested_stems.update(_collect_all_task_stems(include_exclude_manager=False))
+    else:
+        for stem in normalized:
+            if not stem or "/" in stem or ".." in stem or stem == "__init__":
+                return {
+                    "status": "error",
+                    "stage": "validation",
+                    "rolled_back": False,
+                    "error": f"اسم ملف مهمة غير صالح: {stem!r}",
+                }
+            file_path = os.path.join(_TASKS_DIR, f"{stem}.py")
+            if not os.path.isfile(file_path):
+                return {
+                    "status": "error",
+                    "stage": "validation",
+                    "rolled_back": False,
+                    "error": f"ملف المهمة غير موجود على السيرفر: tasks/{stem}.py",
+                }
+            requested_stems.add(stem)
+
+    expanded_stems: Set[str] = set(requested_stems)
+    if "base_task" in expanded_stems:
+        expanded_stems.update(_collect_all_task_stems(include_exclude_manager=False))
+    else:
+        queue = list(expanded_stems)
+        while queue:
+            cur = queue.pop(0)
+            for dep in _TASK_DEPENDENTS.get(cur, []):
+                if dep not in expanded_stems and os.path.isfile(os.path.join(_TASKS_DIR, f"{dep}.py")):
+                    expanded_stems.add(dep)
+                    queue.append(dep)
+
+    reload_order = _order_stems_topologically(expanded_stems)
+    auto_expanded = [s for s in reload_order if s not in requested_stems]
+
+    # فحص الصياغة المسبق قبل لمس الذاكرة الحية
+    for stem in reload_order:
+        file_path = os.path.join(_TASKS_DIR, f"{stem}.py")
+        try:
+            with open(file_path, "r", encoding="utf-8") as fp:
+                src = fp.read()
+            compile(src, file_path, "exec")
+        except Exception as syn_err:
+            return {
+                "status": "error",
+                "stage": "syntax_check",
+                "rolled_back": False,
+                "failed_module": f"tasks.{stem}",
+                "error": f"خطأ صياغة في tasks/{stem}.py: {syn_err}",
+            }
+
+    with _HOT_RELOAD_LOCK:
+        old_registered = list(REGISTERED_TASKS)
+        old_globals = {cls.__name__: globals().get(cls.__name__) for cls in old_registered}
+        old_globals["BaseTask"] = globals().get("BaseTask")
+        old_globals["TaskResult"] = globals().get("TaskResult")
+
+        full_names = [f"tasks.{s}" for s in reload_order]
+        old_modules = {fn: sys.modules.get(fn) for fn in full_names}
+        old_tasks_pkg = sys.modules.get("tasks")
+
+        try:
+            importlib.invalidate_caches()
+            for stem in reload_order:
+                full_name = f"tasks.{stem}"
+                if full_name in sys.modules:
+                    mod = importlib.reload(sys.modules[full_name])
+                else:
+                    mod = importlib.import_module(full_name)
+
+                if stem == "base_task":
+                    mod.ConnectionCircuitBreakerError = _ORIG_CIRCUIT_BREAKER_ERR
+                    globals()["BaseTask"] = mod.BaseTask
+                    globals()["TaskResult"] = mod.TaskResult
+
+            if "tasks" in sys.modules:
+                tasks_pkg = importlib.reload(sys.modules["tasks"])
+                if hasattr(tasks_pkg, "ConnectionCircuitBreakerError"):
+                    tasks_pkg.ConnectionCircuitBreakerError = _ORIG_CIRCUIT_BREAKER_ERR
+
+            new_registered = []
+            for old_cls in old_registered:
+                mod = sys.modules.get(old_cls.__module__)
+                new_cls = getattr(mod, old_cls.__name__, old_cls) if mod is not None else old_cls
+                new_registered.append(new_cls)
+                if old_cls.__name__ in globals():
+                    globals()[old_cls.__name__] = new_cls
+
+            REGISTERED_TASKS[:] = new_registered
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            log.info(
+                "♻️ [Hot-Reload] تم إعادة تحميل %d وحدة مهام بنجاح (%.1fms): %s",
+                len(reload_order),
+                elapsed_ms,
+                ", ".join(reload_order),
+            )
+            return {
+                "status": "ok",
+                "reloaded": [f"tasks.{s}" for s in reload_order],
+                "expanded_dependencies": [f"tasks.{s}" for s in auto_expanded],
+                "registered_tasks_count": len(REGISTERED_TASKS),
+                "duration_ms": elapsed_ms,
+            }
+        except Exception as err:
+            for fn, prev_mod in old_modules.items():
+                if prev_mod is not None:
+                    sys.modules[fn] = prev_mod
+                else:
+                    sys.modules.pop(fn, None)
+            if old_tasks_pkg is not None:
+                sys.modules["tasks"] = old_tasks_pkg
+            REGISTERED_TASKS[:] = old_registered
+            for k, v in old_globals.items():
+                if v is not None:
+                    globals()[k] = v
+            log.error("❌ [Hot-Reload] فشل إعادة التحميل وتم التراجع الآمن: %s", err, exc_info=True)
+            return {
+                "status": "error",
+                "stage": "reload",
+                "rolled_back": True,
+                "error": str(err),
+            }
 
 log = logging.getLogger("bot_manager")
 logging.basicConfig(
@@ -945,7 +1148,7 @@ class CastleBot:
         task_delay_max = float(self.config.get("task_delay_max_seconds", 3.0))
         executed_count = 0
 
-        for task_cls in REGISTERED_TASKS:
+        for task_cls in list(REGISTERED_TASKS):
             t_name = getattr(task_cls, "name", task_cls.__name__)
             is_auto = t_name in ALWAYS_AUTO_TASKS
             alias = getattr(task_cls, "alias", "")

@@ -71,7 +71,7 @@ from core.tenants import (
     clean_domain,
     is_user_allowed_for_tenant_domain,
 )
-from bot_manager import BotManager, CastleBot
+from bot_manager import BotManager, CastleBot, reload_task_modules
 from core.game_client import RosClient, SessionCache, ERROR_CODES
 
 # ── Logging ───────────────────────────────────────────────────────
@@ -2273,6 +2273,17 @@ def debug_state_endpoint():
         "tasks_alive": {em: (not t.done()) for em, t in bot_manager.tasks.items()},
     }
 
+
+class ReloadTasksPayload(BaseModel):
+    modules: Optional[List[str]] = None
+
+
+@app.post("/api/internal/reload-tasks", dependencies=[Depends(verify_internal_access)])
+async def internal_reload_tasks_endpoint(payload: Optional[ReloadTasksPayload] = None):
+    modules = payload.modules if payload is not None else None
+    result = reload_task_modules(modules)
+    result["active_bots_untouched"] = len(bot_manager.bots)
+    return result
 
 # ══════════════════════════════════════════════════════════════════
 # 5. حقن الأوامر المباشرة والفحص (Direct Command Injection API)

@@ -312,20 +312,26 @@ class ForgeEquipmentTask(BaseTask):
                 continue
             wear = int(item.get("wear", 0) or 0)
             end_time = int(item.get("endTime", 0) or 0)
-            if wear != 0 or end_time != 0:
+            is_lock = int(item.get("islock", item.get("isLock", 0)) or 0)
+            if wear != 0 or end_time != 0 or is_lock != 0:
                 continue
 
             eid = int(item.get("eid", 0) or 0)
             if (eid // 100000) != category_prefix:
                 continue
+            # استبعاد قطع الأطقم الخاصة (eid % 100 != 1) والقطع البرتقالية/الذهبية/الأسطورية (qly >= 4) والمعززة (slv > 0)
+            if (eid % 100) != 1:
+                continue
+            qly = int(item.get("qly", 0) or 0)
+            slv = int(item.get("slv", 0) or 0)
+            if qly >= 4 or slv > 0:
+                continue
 
             item_lvl = (eid % 100000) // 100
             if min_lvl <= item_lvl <= max_lvl:
                 epid = int(item.get("epid", 0) or 0)
-                qly = int(item.get("qly", 0) or 0)
-                slv = int(item.get("slv", 0) or 0)
-                # ترتيب حسب الجودة ثم مستوى التعزيز ثم المستوى
-                candidates.append((qly, slv, item_lvl, epid))
+                if epid > 0:
+                    candidates.append((qly, slv, item_lvl, epid))
 
         if candidates:
             candidates.sort()
@@ -363,8 +369,9 @@ class ForgeEquipmentTask(BaseTask):
 
         for fam in req_families:
             picked_id = None
-            # البحث عن المواد بالجودة الأدنى المتاحة (1=أبيض، 2=أخضر، 3=أزرق، 4=بنفسجي، 5=برتقالي، 6=ذهبي)
-            for qly in (1, 2, 3, 4, 5, 6):
+            # البحث عن المواد بالجودة الأدنى المسموحة رسمياً في 1047/1 فقط (equipForgeViewPanel.lua:184 / wholeDefine.lua:32-38):
+            # 1=أبيض، 2=أخضر، 3=أزرق، 4=بنفسجي (استبعاد البرتقالي 5 والذهبي 6 لمنع كود 7 وحماية المواد النادرة)
+            for qly in (1, 2, 3, 4):
                 mat_id = fam * 100 + qly
                 total_avail = self._get_item_count_in_bag(mat_id)
                 used = temp_usage.get(mat_id, 0)
