@@ -76,6 +76,16 @@ class MaterialWorkshopTask(BaseTask):
 
         return valid_mats if valid_mats else list(DEFAULT_MATERIAL_IDS)
 
+    # مستوى القلعة المطلوب لفتح معمل المواد (cityBuildBaseEntity.lua:1674-1684 & gameConstantVarDef.lua:16)
+    MATERIAL_WORKSHOP_UNLOCK_LV: int = 10
+
+    def _is_workshop_unlocked(self) -> tuple[bool, str]:
+        """فحص فتح معمل المواد من الذاكرة الحية (0ms / 0 طلب شبكي — CASTLE_LV10_LIMITED = 10)."""
+        castle_lv = int(self.castle_level or 0)
+        if castle_lv < self.MATERIAL_WORKSHOP_UNLOCK_LV:
+            return False, f"معمل المواد غير مفتوح بعد: مستوى القلعة الحالي ({castle_lv}) أقل من المطلوب ({self.MATERIAL_WORKSHOP_UNLOCK_LV})"
+        return True, ""
+
     async def can_run(self) -> tuple[bool, str]:
         """فحص الشروط المسبقة لتشغيل مهمة معمل المواد (0-Network)."""
         if not self.is_active:
@@ -86,6 +96,10 @@ class MaterialWorkshopTask(BaseTask):
 
         if not self.init_data:
             return False, "بيانات الذاكرة الحية غير متوفرة"
+
+        is_open, open_reason = self._is_workshop_unlocked()
+        if not is_open:
+            return False, open_reason
 
         status = self.get_material_workshop_status()
         if not status.get("has_workshop"):

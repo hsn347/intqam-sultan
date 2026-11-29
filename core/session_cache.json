@@ -89,6 +89,15 @@
       "osVersion": "12",
       "timestamp": 1795900709.5063643,
       "source": "sdk_passport"
+    },
+    "pgsrmfxtkbtrr@gmail.com": {
+      "userId": "8813b65aa1e2060ec1d66ba7aa9bce63",
+      "sessionId": "JSkph9L9/c/skBg0gAbHutU24PAXOn/rqbHJkXQ5iVEDpSoRXMB518U5/DY7ope6WbJXLE6PmcooGuC+yn2q0A==",
+      "deviceId": "82000440c74acacf2518ba2f6b910a5e",
+      "model": "V2338A",
+      "osVersion": "13",
+      "timestamp": 1795955205.748199,
+      "source": "sdk_passport"
     }
   }
 }

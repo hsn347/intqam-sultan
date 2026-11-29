@@ -47,10 +47,38 @@ class ImperialMausoleumTask(BaseTask):
 
     MAX_DICE_REROLLS = 5  # أقصى عدد رميات متتالية للنرد الإضافي لمنع أي حلقة مفرغة
 
+    # ثوابت فتح الهرم من كود اللعبة الرسمي (gameConstantVarDef.lua:14, new_function_config.lua:325-330, constant.lua)
+    PYRAMID_OLD_SERVER_UNLOCK_LV = 8
+    PYRAMID_NEW_SERVER_UNLOCK_LV = 13
+    COMPLIANT_SERVER_ID = 487
+
+    def _is_pyramid_open(self) -> Tuple[bool, str]:
+        """فحص فتح الهرم من الذاكرة الحية بمطابقة تامة لكود اللعبة الرسمي (0ms / 0 طلب شبكي)."""
+        lord_ctrl = self.get_ctrl("lordInfoCtrl")
+        is_new_lord = True
+        if isinstance(lord_ctrl, dict):
+            base = lord_ctrl.get("base", lord_ctrl) if isinstance(lord_ctrl.get("base"), dict) else lord_ctrl
+            try:
+                source_kid = int(base.get("sourceKid", 0) or 0)
+                partition = int(base.get("partition", 0) or 0)
+                map_source_kid = source_kid if source_kid != 0 else partition
+                if map_source_kid > 0:
+                    is_new_lord = map_source_kid > self.COMPLIANT_SERVER_ID
+            except (ValueError, TypeError):
+                is_new_lord = True
+
+        required_lv = self.PYRAMID_NEW_SERVER_UNLOCK_LV if is_new_lord else self.PYRAMID_OLD_SERVER_UNLOCK_LV
+        castle_lv = int(self.castle_level or 0)
+        if castle_lv < required_lv:
+            return False, f"الهرم غير مفتوح بعد: مستوى القلعة الحالي ({castle_lv}) أقل من المطلوب ({required_lv})"
+
+        return True, ""
+
     async def can_run(self) -> Tuple[bool, str]:
         """
         فحص قبلي سريع وصارم بصفر استهلاك للشبكة (0-Network Pre-flight):
         - هل المهمة منجزة اليوم في النشاط اليومي؟
+        - هل الهرم مفتوح فعلياً لهذه القلعة؟
         - هل الرمي المجاني متاح أو توجد جائزة معلقة؟
         """
         ok, reason = await super().can_run()
@@ -67,7 +95,12 @@ class ImperialMausoleumTask(BaseTask):
         except (ValueError, TypeError):
             pass
 
-        # 2. فحص كائن الهرم في الذاكرة الحية المشحونة مسبقاً (pyramidCtrl.data)
+        # 2. فحص فتح الهرم فعلياً من الذاكرة الحية (مستوى القلعة + نوع الخادم قديم/جديد)
+        is_open, open_reason = self._is_pyramid_open()
+        if not is_open:
+            return False, open_reason
+
+        # 3. فحص كائن الهرم في الذاكرة الحية المشحونة مسبقاً (pyramidCtrl.data)
         pyr_ctrl = self.get_ctrl("pyramidCtrl")
         if not pyr_ctrl:
             return False, "بيانات الهرم (pyramidCtrl) غير متوفرة في الذاكرة الحية"
@@ -75,6 +108,10 @@ class ImperialMausoleumTask(BaseTask):
         p_data = pyr_ctrl.get("data", {}) if isinstance(pyr_ctrl.get("data"), dict) else pyr_ctrl
         if not isinstance(p_data, dict) or not p_data:
             return False, "بيانات الهرم فارغة في الذاكرة الحية"
+
+        today_info = p_data.get("todayPlayInfo")
+        if isinstance(today_info, dict) and today_info.get("bCanContinuePlay") is False:
+            return False, "تم بلوغ الحد اليومي المسموح للعب في الهرم (bCanContinuePlay=false)"
 
         award = p_data.get("award", {})
         has_pending_award = isinstance(award, dict) and bool(award.get("itemid"))

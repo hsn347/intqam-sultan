@@ -18,10 +18,42 @@ class MerchantShipTask(BaseTask):
     name = "merchant_ship"
     alias = "daily_sign"
 
+    # ثوابت فتح سفينة التجار من كود اللعبة الرسمي (mainCityHandler.lua:745, new_function_config.lua:409-413, constant.lua)
+    CARGO_SHIP_OLD_SERVER_UNLOCK_LV = 1
+    CARGO_SHIP_NEW_SERVER_UNLOCK_LV = 6
+    COMPLIANT_SERVER_ID = 487
+
+    def _is_merchant_ship_open(self) -> Tuple[bool, str]:
+        """فحص فتح سفينة التجار من الذاكرة الحية بمطابقة تامة لكود اللعبة الرسمي (0ms / 0 طلب شبكي)."""
+        lord_ctrl = self.get_ctrl("lordInfoCtrl")
+        is_new_lord = True
+        if isinstance(lord_ctrl, dict):
+            base = lord_ctrl.get("base", lord_ctrl) if isinstance(lord_ctrl.get("base"), dict) else lord_ctrl
+            try:
+                source_kid = int(base.get("sourceKid", 0) or 0)
+                partition = int(base.get("partition", 0) or 0)
+                map_source_kid = source_kid if source_kid != 0 else partition
+                if map_source_kid > 0:
+                    is_new_lord = map_source_kid > self.COMPLIANT_SERVER_ID
+            except (ValueError, TypeError):
+                is_new_lord = True
+
+        required_lv = self.CARGO_SHIP_NEW_SERVER_UNLOCK_LV if is_new_lord else self.CARGO_SHIP_OLD_SERVER_UNLOCK_LV
+        castle_lv = int(self.castle_level or 0)
+        if castle_lv < required_lv:
+            return False, f"سفينة التجار غير مفتوحة بعد: مستوى القلعة الحالي ({castle_lv}) أقل من المطلوب ({required_lv})"
+
+        return True, ""
+
     async def can_run(self) -> Tuple[bool, str]:
         ok, reason = await super().can_run()
         if not ok:
             return False, reason
+
+        # 0. فحص فتح سفينة التجار فعلياً من الذاكرة الحية (مستوى القلعة + نوع الخادم قديم/جديد)
+        is_open, open_reason = self._is_merchant_ship_open()
+        if not is_open:
+            return False, open_reason
 
         # 1. قراءة بيانات السفينة التجارية من الذاكرة الحية (0 طلب شبكي)
         ctrl = self.get_ctrl("loginRewardCtrl") or self.get_ctrl("loginRewardData")
@@ -46,8 +78,8 @@ class MerchantShipTask(BaseTask):
 
         # إرسال طلب السحب الرسمي (CMD 1032 / SUBCMD 2)
         r = await self.safe_query("1032", "2", {"location": chosen_loc})
-        if not r or str(r.get("err", "-1")) != "0":
-            err_msg = r.get("msg") or r.get("err") or "لا يوجد رد من الخادم"
+        if not r or not isinstance(r, dict) or str(r.get("err", "-1")) != "0":
+            err_msg = (r.get("msg") or r.get("err")) if isinstance(r, dict) else "لا يوجد رد من الخادم"
             return TaskResult.fail(f"فشل سحب بطاقة السفينة التجارية: {err_msg}")
 
         # تحديث الذاكرة الحية فوراً لمنع أي محاولة سحب مكررة
