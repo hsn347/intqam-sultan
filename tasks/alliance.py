@@ -463,6 +463,7 @@ class AllianceTask(BaseTask):
             can_help_map = treasure_ctrl.get("canHelpList", {}) or {}
             target_help = None
             target_box_ref = None
+            eligible_targets = []
             if isinstance(can_help_map, dict):
                 for u_id, box_list in can_help_map.items():
                     if str(u_id) == my_uid:
@@ -470,11 +471,9 @@ class AllianceTask(BaseTask):
                     boxes = box_list if isinstance(box_list, list) else [box_list]
                     for b in boxes:
                         if isinstance(b, dict) and not b.get("isHelped"):
-                            target_help = (int(u_id), b.get("index"))
-                            target_box_ref = b
-                            break
-                    if target_help:
-                        break
+                            eligible_targets.append(((int(u_id), b.get("index")), b))
+            if eligible_targets:
+                target_help, target_box_ref = random.choice(eligible_targets)
 
             if target_help:
                 helped_uid, helped_idx = target_help

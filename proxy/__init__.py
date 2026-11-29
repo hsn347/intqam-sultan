@@ -25,6 +25,10 @@ from .proxy_manager import (
     drain_proxy,
     unbind_castle,
     unbind_user,
+    list_webshare_accounts,
+    add_webshare_account,
+    delete_webshare_account,
+    activate_webshare_account,
 )
 
 __all__ = [

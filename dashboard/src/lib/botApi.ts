@@ -1066,3 +1066,62 @@ export async function fetchAdminUsersCastles(): Promise<AdminUserWithCastles[]> 
     castles: (u.castles || []).map((c: any) => formatCastleFromApi(c)),
   }))
 }
+
+
+// ─── Super Admin: Webshare Multi-Account Switcher ─────────────
+export interface WebshareAccountItem {
+  id: string
+  name: string
+  key_preview: string
+  is_active: boolean
+  created_at: number
+}
+
+export async function getWebshareAccounts(): Promise<{ active_id: string; accounts: WebshareAccountItem[] }> {
+  const authHeaders = await getAuthHeader()
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/proxies/webshare-accounts`, { headers: authHeaders })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data.detail || 'فشل جلب حسابات Webshare')
+  }
+  return res.json()
+}
+
+export async function addWebshareAccount(name: string, api_key: string): Promise<any> {
+  const authHeaders = await getAuthHeader()
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/proxies/webshare-accounts`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, api_key }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.detail || 'فشل إضافة الحساب')
+  return data
+}
+
+export async function deleteWebshareAccount(accountId: string): Promise<any> {
+  const authHeaders = await getAuthHeader()
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/proxies/webshare-accounts/${encodeURIComponent(accountId)}`, {
+    method: 'DELETE',
+    headers: authHeaders,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.detail || 'فشل حذف الحساب')
+  return data
+}
+
+export async function activateWebshareAccount(accountId: string): Promise<{
+  account_name: string
+  proxies_count: number
+  unbound_castles: number
+  msg: string
+}> {
+  const authHeaders = await getAuthHeader()
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/proxies/webshare-accounts/${encodeURIComponent(accountId)}/activate`, {
+    method: 'POST',
+    headers: authHeaders,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.detail || 'فشل اعتماد الحساب')
+  return data
+}

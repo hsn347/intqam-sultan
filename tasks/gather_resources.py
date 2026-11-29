@@ -294,8 +294,10 @@ class GatherResourcesTask(MarchManagerTask):
                 pending_resources.append(res_key)
 
             if not pending_resources:
-                return TaskResult.skip(
-                    "جميع مهام الجمع اليومية المتاحة للقلعة منجزة أو تسير إليها فيالق حالياً.",
+                return TaskResult(
+                    success=True,
+                    skipped=True,
+                    message="جميع مهام الجمع اليومية المتاحة للقلعة منجزة أو تسير إليها فيالق حالياً.",
                     data={"mode": mode, "sent_count": 0, "manager_signal": "CONTINUE"},
                 )
 
@@ -393,7 +395,7 @@ class GatherResourcesTask(MarchManagerTask):
                     skipped=(manager_signal != "CONTINUE"),
                     message="لم يتم إرسال أي فيلق لمهام الجمع اليومية.",
                     data={"mode": mode, "sent_count": 0, "manager_signal": manager_signal},
-                    exec_time=elapsed,
+                    execution_time=elapsed,
                 )
             timings = [
                 m["dispatch"]["timing"]
@@ -423,23 +425,29 @@ class GatherResourcesTask(MarchManagerTask):
         if avail_slots <= 0:
             blk_sig, _ = self.evaluate_march_block_signal(require_soldiers=False)
             sig = blk_sig if blk_sig in ("ABORT_MARCHES_FULL", "ABORT_DISCONNECTED") else "CONTINUE"
-            return TaskResult.skip(
-                "لا توجد فيالق شاغرة حالياً لبدء جمع الموارد.",
+            return TaskResult(
+                success=True,
+                skipped=True,
+                message="لا توجد فيالق شاغرة حالياً لبدء جمع الموارد.",
                 data={"mode": mode, "sent_count": 0, "manager_signal": sig},
             )
 
         raw_res = str(self.config.get("resource_type", self.config.get("resource", "wood")) or "wood").strip().lower()
         if raw_res not in RESOURCE_SEARCH_ALIASES:
-            return TaskResult.fail(
-                f"نوع المورد غير معروف: '{raw_res}'.",
+            return TaskResult(
+                success=False,
+                skipped=False,
+                message=f"نوع المورد غير معروف: '{raw_res}'.",
                 data={"mode": mode, "sent_count": 0, "manager_signal": "CONTINUE"},
             )
 
         _res_code, res_key = RESOURCE_SEARCH_ALIASES[raw_res]
         unlocked, c_lv, req_lv = self._is_resource_unlocked_for_castle(res_key)
         if not unlocked:
-            return TaskResult.skip(
-                f"المورد ({res_key}) غير مفتوح بعد لهذه القلعة (مستوى القلعة {c_lv}، المطلوب مستوى {req_lv}).",
+            return TaskResult(
+                success=True,
+                skipped=True,
+                message=f"المورد ({res_key}) غير مفتوح بعد لهذه القلعة (مستوى القلعة {c_lv}، المطلوب مستوى {req_lv}).",
                 data={"mode": mode, "sent_count": 0, "manager_signal": "CONTINUE"},
             )
 
@@ -484,7 +492,7 @@ class GatherResourcesTask(MarchManagerTask):
                 skipped=(manager_signal != "CONTINUE"),
                 message=f"لم يتم إرسال أي فيلق لجمع ({res_key}) مستوى {start_level}.",
                 data={"mode": mode, "resource_type": res_key, "sent_count": 0, "manager_signal": manager_signal},
-                exec_time=elapsed,
+                execution_time=elapsed,
             )
 
         timings = [

@@ -145,47 +145,92 @@ def enable_proxy():
     set_network_mode("residential")
 
 
-def _fetch_from_api() -> List[Dict[str, Any]]:
-    """جلب قائمة البروكسيات السكنية من Webshare API."""
-    if not WEBSHARE_API_KEY:
+WEBSHARE_PLANS_URL = "https://proxy.webshare.io/api/v2/subscription/plan/"
+
+
+def _fetch_from_api(api_key: Optional[str] = None, plan_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """جلب قائمة البروكسيات من Webshare API لباقة محددة (plan_id)."""
+    effective_key = (api_key or "").strip() or _get_active_webshare_api_key_locked()
+    if not effective_key:
         log.warning("[ProxyMgr] لم يتم تعيين مفتاح Webshare API!")
         return []
 
+    url = f"{WEBSHARE_API_URL}&plan_id={plan_id}" if plan_id else WEBSHARE_API_URL
     try:
         req = urllib.request.Request(
-            WEBSHARE_API_URL,
+            url,
             headers={
-                "Authorization": f"Token {WEBSHARE_API_KEY}",
+                "Authorization": f"Token {effective_key}",
                 "User-Agent": "IntqamSultan-ProxyManager/1.0"
             }
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             results = data.get("results", [])
-            log.info(f"[ProxyMgr] ✓ تم جلب {len(results)} بروكسي بنجاح من Webshare API")
+            log.info(f"[ProxyMgr] ✓ تم جلب {len(results)} بروكسي من Webshare API (plan_id={plan_id})")
             return results
     except Exception as e:
-        log.warning(f"[ProxyMgr] فشل الاتصال بـ Webshare API: {e}")
+        log.warning(f"[ProxyMgr] فشل الاتصال بـ Webshare API (plan_id={plan_id}): {e}")
         return []
 
 
-def _load_pool(pool_name: str) -> List[Dict[str, Any]]:
-    """قراءة البروكسيات المخزنة لفئة محددة ('residential' أو 'free')."""
-    if pool_name == "free":
-        targets = [_FREE_CACHE_FILE, _CACHE_FILE]
-    else:
-        targets = [_RESIDENTIAL_CACHE_FILE, _CACHE_FILE]
+def _fetch_account_pools(api_key: str) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+    """
+    جلب وتصنيف باقات حساب Webshare النشطة بدقة إلى سكنية مدفوعة (residential) ومجانية (free)
+    عبر نقطة نهاية الخطط الرسمية /api/v2/subscription/plan/ لمنع خلط المجانية بالسكنية.
+    """
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        return None
+    try:
+        req = urllib.request.Request(
+            WEBSHARE_PLANS_URL,
+            headers={
+                "Authorization": f"Token {clean_key}",
+                "User-Agent": "IntqamSultan-ProxyManager/1.0"
+            }
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            plans = data.get("results", []) if isinstance(data, dict) else []
+    except Exception as e:
+        log.warning(f"[ProxyMgr] فشل جلب خطط Webshare للتحقق من المفتاح: {e}")
+        return None
 
-    for target in targets:
-        if os.path.exists(target):
-            try:
-                with open(target, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    proxies = data.get("proxies", [])
-                    if proxies:
-                        return proxies
-            except Exception as e:
-                log.debug(f"[ProxyMgr] تعذرت قراءة الكاش ({target}): {e}")
+    res_proxies: List[Dict[str, Any]] = []
+    free_proxies: List[Dict[str, Any]] = []
+
+    for plan in plans:
+        if not isinstance(plan, dict):
+            continue
+        if str(plan.get("status", "")).lower() != "active":
+            continue
+        pid = plan.get("id")
+        if not pid:
+            continue
+        ptype = str(plan.get("proxy_type", "")).lower()
+        psub = str(plan.get("proxy_subtype", "")).lower()
+        fetched = _fetch_from_api(api_key=clean_key, plan_id=int(pid))
+        if ptype != "free" and psub in ("isp", "residential", "datacenter_and_isp"):
+            res_proxies.extend(fetched)
+        else:
+            free_proxies.extend(fetched)
+
+    return {"residential": res_proxies, "free": free_proxies}
+
+
+def _load_pool(pool_name: str) -> List[Dict[str, Any]]:
+    """قراءة البروكسيات المخزنة لفئة محددة بعزل صارم ('residential' أو 'free')."""
+    target = _FREE_CACHE_FILE if pool_name == "free" else _RESIDENTIAL_CACHE_FILE
+    if os.path.exists(target):
+        try:
+            with open(target, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                proxies = data.get("proxies", [])
+                if isinstance(proxies, list):
+                    return proxies
+        except Exception as e:
+            log.debug(f"[ProxyMgr] تعذرت قراءة الكاش ({target}): {e}")
     return []
 
 
@@ -267,38 +312,42 @@ def _format_proxy_url(item: Dict[str, Any]) -> Optional[str]:
     return f"socks5://{host}:{port}"
 
 
+_pools_loaded: bool = False
+
+
 def _ensure_loaded(force: bool = False):
-    """التأكد من تحميل كلا الكاشين (السكني المدفوع والمجاني الاحتياطي)."""
-    global _residential_proxies, _free_proxies
+    """التأكد من تحميل كلا الكاشين (السكني المدفوع والمجاني الاحتياطي) بعزل صارم."""
+    global _residential_proxies, _free_proxies, _pools_loaded
 
-    if force or not _residential_proxies:
-        cached_res = _load_pool("residential")
-        if cached_res and not force:
-            _residential_proxies = cached_res
-        else:
-            api_res = _fetch_from_api()
-            if api_res:
-                _residential_proxies = api_res
-                _save_pool("residential", api_res)
-            elif cached_res:
-                _residential_proxies = cached_res
+    if _pools_loaded and not force:
+        return
 
-    if force or not _free_proxies:
+    if not force and (os.path.exists(_RESIDENTIAL_CACHE_FILE) or os.path.exists(_FREE_CACHE_FILE)):
+        _residential_proxies = _load_pool("residential")
         _free_proxies = _load_pool("free")
+        _pools_loaded = True
+        return
+
+    api_key = _get_active_webshare_api_key_locked()
+    pools = _fetch_account_pools(api_key=api_key) if api_key else None
+    if pools is not None:
+        _residential_proxies = pools.get("residential", [])
+        _free_proxies = pools.get("free", [])
+        _save_pool("residential", _residential_proxies)
+        _save_pool("free", _free_proxies)
+    else:
+        _residential_proxies = _load_pool("residential")
+        _free_proxies = _load_pool("free")
+    _pools_loaded = True
 
 
 def get_active_proxies() -> List[Dict[str, Any]]:
-    """استرجاع قائمة البروكسيات النشطة بحسب النمط المختار مع العودة للبديل إن لزم."""
+    """استرجاع قائمة البروكسيات النشطة بحسب النمط المختار بعزل صارم (بدون خلط السكني بالمجاني)."""
     _ensure_loaded()
     mode = get_network_mode()
     if mode == "free":
-        if _free_proxies:
-            return _free_proxies
-        return _residential_proxies
-    else:
-        if _residential_proxies:
-            return _residential_proxies
         return _free_proxies
+    return _residential_proxies
 
 
 def _sync_active_proxies_legacy():
@@ -358,42 +407,9 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
             selected_url = _format_proxy_url(active_proxies[safe_idx])
             if selected_url:
                 c_bindings[clean_email] = selected_url
-                if effective_user_id:
-                    u_bindings[effective_user_id] = selected_url
                 return selected_url
 
-        # ── 2. فحص قلاع نفس المستخدم: توحيد البروكسي لكل قلاع المستخدم الواحد ──
-        if effective_user_id:
-            try:
-                from core.database import get_user_proxy_index, set_castle_proxy_index
-                user_proxy_idx = get_user_proxy_index(effective_user_id)
-                if user_proxy_idx is not None and user_proxy_idx >= 0:
-                    safe_idx = user_proxy_idx % total_proxies
-                    selected_url = _format_proxy_url(active_proxies[safe_idx])
-                    if selected_url:
-                        set_castle_proxy_index(clean_email, safe_idx)
-                        c_bindings[clean_email] = selected_url
-                        u_bindings[effective_user_id] = selected_url
-                        _save_bindings()
-                        log.info(f"[ProxyMgr] 🔗 [قاعدة البيانات] تم ضم القلعة {clean_email} لبروكسي المستخدم {effective_user_id} المشترك (فهرس: {safe_idx}).")
-                        return selected_url
-            except Exception as e:
-                log.debug(f"[ProxyMgr] تعذر استعلام proxy_index للمستخدم: {e}")
-
-            # fallback: إن كان للمستخدم ارتباط محفوظ في الذاكرة/JSON قبل حفظ صف القلعة الأولى في DB
-            if effective_user_id in u_bindings and u_bindings[effective_user_id] in valid_urls:
-                bound_u_url = u_bindings[effective_user_id]
-                try:
-                    matched_idx = proxy_urls.index(bound_u_url)
-                    from core.database import set_castle_proxy_index
-                    set_castle_proxy_index(clean_email, matched_idx)
-                except Exception:
-                    pass
-                c_bindings[clean_email] = bound_u_url
-                _save_bindings()
-                return bound_u_url
-
-        # ── 3. التوافق العكسي: فحص الارتباط المسجل مسبقاً في ملف JSON إن وجد وترقيته لقاعدة البيانات ──
+        # ── 2. التوافق العكسي: فحص الارتباط المسجل مسبقاً في ملف JSON إن وجد وترقيته لقاعدة البيانات ──
         if clean_email in c_bindings and c_bindings[clean_email] in valid_urls:
             bound_url = c_bindings[clean_email]
             try:
@@ -402,23 +418,31 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
                 set_castle_proxy_index(clean_email, matched_idx)
             except Exception:
                 pass
-            if effective_user_id:
-                u_bindings[effective_user_id] = bound_url
             return bound_url
 
-        # ── 4. تخصيص جديد ذكي: اختيار الفهرس الأقل حمولة وحفظه في قاعدة البيانات ──
+        # ── 3. تخصيص جديد ذكي (Anti-Affinity + Least-Loaded): فصل قلاع نفس المستخدم على بروكسيات مختلفة ──
+        valid_indices = [i for i in range(total_proxies) if proxy_urls[i]]
+        if not valid_indices:
+            return None
+
         counts: Dict[int, int] = {i: 0 for i in range(total_proxies)}
+        user_counts: Dict[int, int] = {i: 0 for i in range(total_proxies)}
         try:
-            from core.database import get_all_castle_proxy_counts
+            from core.database import get_all_castle_proxy_counts, get_user_proxy_counts
             counts = get_all_castle_proxy_counts(total_proxies)
+            if effective_user_id:
+                user_counts = get_user_proxy_counts(effective_user_id, total_proxies)
         except Exception:
             for bound_url in c_bindings.values():
                 for i, u in enumerate(proxy_urls):
                     if u == bound_url:
                         counts[i] = counts.get(i, 0) + 1
 
-        least_loaded_idx = min(range(total_proxies), key=lambda i: counts.get(i, 0))
-        selected_url = _format_proxy_url(active_proxies[least_loaded_idx])
+        least_loaded_idx = min(
+            valid_indices,
+            key=lambda i: (user_counts.get(i, 0), counts.get(i, 0))
+        )
+        selected_url = proxy_urls[least_loaded_idx]
         if not selected_url:
             return None
 
@@ -429,12 +453,13 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
             log.warning(f"[ProxyMgr] تعذر حفظ proxy_index للقلعة ({clean_email}): {e}")
 
         c_bindings[clean_email] = selected_url
-        if effective_user_id:
-            u_bindings[effective_user_id] = selected_url
-
         _save_bindings()
         new_count = counts.get(least_loaded_idx, 0) + 1
-        log.info(f"[ProxyMgr] ⚖️ [توزيع DB] ربط القلعة {clean_email} بالبروكسي رقم [{least_loaded_idx}] (الحمولة: {new_count} قلعة).")
+        new_u_count = user_counts.get(least_loaded_idx, 0) + 1
+        log.info(
+            f"[ProxyMgr] ⚖️ [فصل قلاع المستخدم] ربط القلعة {clean_email} بالبروكسي رقم [{least_loaded_idx}] "
+            f"(قلاع المستخدم على هذا الـ IP: {new_u_count} | الحمولة الكلية: {new_count})."
+        )
         return selected_url
 
 
@@ -662,29 +687,36 @@ def drain_proxy(proxy_index: Any) -> Dict[str, Any]:
         if not castles:
             return {"ok": True, "moved": 0, "emails": [], "targets": {}}
 
-        # تجميع بحسب المستخدم (قلعة بلا مستخدم = مجموعة مستقلة)
-        groups: Dict[str, List[str]] = {}
-        for c in castles:
-            key = c["user_id"] or f"__castle__{c['email']}"
-            groups.setdefault(key, []).append(c["email"])
-
+        from core.database import get_user_proxy_counts
         active = get_active_proxies()
         counts = get_all_castle_proxy_counts(total)
         candidates = [i for i in range(total) if i != src and _format_proxy_url(active[i])]
         if not candidates:
             return {"ok": False, "msg": "لا يوجد بروكسي بديل صالح"}
 
+        user_counts_cache: Dict[str, Dict[int, int]] = {}
         targets: Dict[str, int] = {}
         moved_emails: List[str] = []
-        for key, emails in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-            dst = min(candidates, key=lambda i: counts.get(i, 0))
-            set_castles_proxy_index_bulk(emails, dst)
-            counts[dst] = counts.get(dst, 0) + len(emails)
-            uid = None if key.startswith("__castle__") else key
-            _bind_emails_locked(emails, _format_proxy_url(active[dst]) or "", user_id=uid)
+        for c in castles:
+            em = c["email"]
+            uid = (c.get("user_id") or "").strip()
+            if uid:
+                if uid not in user_counts_cache:
+                    user_counts_cache[uid] = get_user_proxy_counts(uid, total)
+                u_cnt = user_counts_cache[uid]
+                dst = min(candidates, key=lambda i: (u_cnt.get(i, 0), counts.get(i, 0)))
+                u_cnt[src] = max(0, u_cnt.get(src, 0) - 1)
+                u_cnt[dst] = u_cnt.get(dst, 0) + 1
+            else:
+                dst = min(candidates, key=lambda i: counts.get(i, 0))
+
+            set_castles_proxy_index_bulk([em], dst)
+            counts[src] = max(0, counts.get(src, 0) - 1)
+            counts[dst] = counts.get(dst, 0) + 1
+            _bind_emails_locked([em], _format_proxy_url(active[dst]) or "")
             host = str(active[dst].get("proxy_address", dst))
-            targets[host] = targets.get(host, 0) + len(emails)
-            moved_emails.extend(emails)
+            targets[host] = targets.get(host, 0) + 1
+            moved_emails.append(em)
     log.info(f"[ProxyMgr] 🚧 [يدوي] إخلاء البروكسي [{src}] ({src_host_or_msg}): نقل {len(moved_emails)} قلعة → {targets}")
     return {"ok": True, "moved": len(moved_emails), "emails": moved_emails, "targets": targets}
 
@@ -816,4 +848,208 @@ def proxy_status() -> Dict[str, Any]:
             "total_bound_castles": len(all_bound_castles),
             "total_bound_users": len(all_bound_users),
             "proxies_list": proxies_list
+        }
+
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# إدارة حسابات Webshare المتعددة (إضافة / حذف / اعتماد حساب وفك الربط السابق)
+# ══════════════════════════════════════════════════════════════════════════════
+
+_WEBSHARE_ACCOUNTS_FILE = os.path.join(_DIR, "webshare_accounts.json")
+
+
+def _mask_api_key(key: str) -> str:
+    k = (key or "").strip()
+    if len(k) <= 8:
+        return "****"
+    return f"{k[:4]}••••{k[-4:]}"
+
+
+def _load_webshare_accounts_locked() -> Dict[str, Any]:
+    data: Dict[str, Any] = {"active_id": "default", "accounts": []}
+    if os.path.exists(_WEBSHARE_ACCOUNTS_FILE):
+        try:
+            with open(_WEBSHARE_ACCOUNTS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                if isinstance(raw, dict) and isinstance(raw.get("accounts"), list):
+                    data = raw
+        except Exception as e:
+            log.warning(f"[ProxyMgr] فشل قراءة ملف حسابات Webshare: {e}")
+
+    if not data.get("accounts") and WEBSHARE_API_KEY:
+        data = {
+            "active_id": "default",
+            "accounts": [{
+                "id": "default",
+                "name": "الحساب الافتراضي",
+                "api_key": WEBSHARE_API_KEY,
+                "created_at": time.time(),
+            }],
+        }
+        _save_webshare_accounts_locked(data)
+    return data
+
+
+def _save_webshare_accounts_locked(data: Dict[str, Any]) -> None:
+    try:
+        with open(_WEBSHARE_ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        log.warning(f"[ProxyMgr] فشل حفظ ملف حسابات Webshare: {e}")
+
+
+def _get_active_webshare_api_key_locked() -> str:
+    data = _load_webshare_accounts_locked()
+    active_id = data.get("active_id")
+    for acc in data.get("accounts", []):
+        if acc.get("id") == active_id and acc.get("api_key"):
+            return str(acc["api_key"]).strip()
+    return WEBSHARE_API_KEY
+
+
+def list_webshare_accounts() -> Dict[str, Any]:
+    """استرجاع قائمة حسابات Webshare المحفوظة مع إخفاء جزء من الـ API Key."""
+    with _manager_lock:
+        data = _load_webshare_accounts_locked()
+        active_id = data.get("active_id", "")
+        items = []
+        for acc in data.get("accounts", []):
+            items.append({
+                "id": acc.get("id", ""),
+                "name": acc.get("name", ""),
+                "key_preview": _mask_api_key(acc.get("api_key", "")),
+                "is_active": acc.get("id") == active_id,
+                "created_at": acc.get("created_at", 0),
+            })
+        return {"ok": True, "active_id": active_id, "accounts": items}
+
+
+def add_webshare_account(name: str, api_key: str) -> Dict[str, Any]:
+    """إضافة حساب Webshare جديد (اسم + API Key) بدون تفعيله تلقائياً."""
+    clean_name = (name or "").strip()
+    clean_key = (api_key or "").strip()
+    if not clean_name:
+        return {"ok": False, "msg": "اسم الحساب مطلوب"}
+    if len(clean_key) < 10:
+        return {"ok": False, "msg": "مفتاح API Key غير صالح أو قصير جداً"}
+
+    with _manager_lock:
+        data = _load_webshare_accounts_locked()
+        accounts = data.setdefault("accounts", [])
+        for acc in accounts:
+            if (acc.get("api_key") or "").strip() == clean_key:
+                return {"ok": False, "msg": "هذا المفتاح (API Key) مضاف مسبقاً"}
+        new_id = f"ws_{int(time.time() * 1000)}"
+        entry = {
+            "id": new_id,
+            "name": clean_name,
+            "api_key": clean_key,
+            "created_at": time.time(),
+        }
+        accounts.append(entry)
+        _save_webshare_accounts_locked(data)
+        return {
+            "ok": True,
+            "account": {
+                "id": new_id,
+                "name": clean_name,
+                "key_preview": _mask_api_key(clean_key),
+                "is_active": False,
+                "created_at": entry["created_at"],
+            },
+        }
+
+
+def delete_webshare_account(account_id: str) -> Dict[str, Any]:
+    """حذف حساب Webshare غير نشط."""
+    clean_id = (account_id or "").strip()
+    if not clean_id:
+        return {"ok": False, "msg": "معرّف الحساب مطلوب"}
+    with _manager_lock:
+        data = _load_webshare_accounts_locked()
+        if data.get("active_id") == clean_id:
+            return {"ok": False, "msg": "لا يمكن حذف الحساب المعتمد حالياً — اعتمد حساباً آخر أولاً"}
+        accounts = data.get("accounts", [])
+        new_accounts = [a for a in accounts if a.get("id") != clean_id]
+        if len(new_accounts) == len(accounts):
+            return {"ok": False, "msg": "الحساب غير موجود"}
+        data["accounts"] = new_accounts
+        _save_webshare_accounts_locked(data)
+        return {"ok": True, "deleted_id": clean_id}
+
+
+def activate_webshare_account(account_id: str) -> Dict[str, Any]:
+    """
+    اعتماد حساب Webshare محدد:
+    1. جلب خطط الحساب وتصنيف الباقات (سكنية مدفوعة vs مجانية) قبل لمس أي ارتباطات حالية.
+    2. حفظ كل باقة في ملفها المعزول وتحديث الحساب المعتمد.
+    3. فك ربط جميع القلاع من الحساب السابق (SQLite + JSON) لتربط نفسها تلقائياً بالبروكسيات الجديدة في الدورة القادمة.
+    """
+    global _residential_proxies, _free_proxies
+    clean_id = (account_id or "").strip()
+    if not clean_id:
+        return {"ok": False, "msg": "معرّف الحساب مطلوب"}
+
+    with _manager_lock:
+        data = _load_webshare_accounts_locked()
+        target = next((a for a in data.get("accounts", []) if a.get("id") == clean_id), None)
+        if not target:
+            return {"ok": False, "msg": "الحساب غير موجود"}
+        api_key = (target.get("api_key") or "").strip()
+        if not api_key:
+            return {"ok": False, "msg": "مفتاح API Key فارغ لهذا الحساب"}
+
+        # 1. جلب خطط الحساب وتصنيف السكنية والمجانية قبل لمس أي ارتباطات حالية
+        pools = _fetch_account_pools(api_key=api_key)
+        if pools is None:
+            return {
+                "ok": False,
+                "msg": "فشل الاتصال بـ Webshare بهذا المفتاح (تأكد من صحة API Key). لم يتم تعديل الحساب الحالي.",
+            }
+
+        res_proxies = pools.get("residential", [])
+        free_proxies = pools.get("free", [])
+        if not res_proxies and not free_proxies:
+            return {
+                "ok": False,
+                "msg": "لم يتم العثور على أي بروكسيات نشطة في هذا الحساب. لم يتم تعديل الحساب الحالي.",
+            }
+
+        # 2. حفظ كل باقة في ملفها المعزول وتحديث الحساب المعتمد
+        _residential_proxies = res_proxies
+        _free_proxies = free_proxies
+        _save_pool("residential", res_proxies)
+        _save_pool("free", free_proxies)
+        data["active_id"] = clean_id
+        _save_webshare_accounts_locked(data)
+
+        # 3. فك ربط جميع القلاع من الحساب السابق لتربط نفسها تلقائياً بالبروكسيات الجديدة في الدورة القادمة
+        unbound_count = 0
+        try:
+            from core.database import reset_all_castle_proxy_indexes
+            unbound_count = reset_all_castle_proxy_indexes()
+        except Exception as e:
+            log.warning(f"[ProxyMgr] تعذر تصفير proxy_index في SQLite: {e}")
+
+        _load_bindings()
+        _castle_bindings["residential"] = {}
+        _user_bindings["residential"] = {}
+        _castle_bindings["free"] = {}
+        _user_bindings["free"] = {}
+        _save_bindings()
+        _sync_active_proxies_legacy()
+
+        log.info(
+            f"[ProxyMgr] 🔄 تم اعتماد حساب Webshare '{target.get('name')}' "
+            f"(السكنية: {len(res_proxies)} | المجانية: {len(free_proxies)}) وفك ربط {unbound_count} قلعة."
+        )
+        return {
+            "ok": True,
+            "account_id": clean_id,
+            "account_name": target.get("name", ""),
+            "proxies_count": len(res_proxies),
+            "free_proxies_count": len(free_proxies),
+            "unbound_castles": unbound_count,
+            "msg": f"تم اعتماد '{target.get('name')}' — السكنية: {len(res_proxies)} | المجانية: {len(free_proxies)} | تم فك ربط {unbound_count} قلعة.",
         }

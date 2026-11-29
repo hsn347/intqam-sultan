@@ -1732,6 +1732,41 @@ def get_user_proxy_index(user_id: str, db_path: Optional[str] = None) -> Optiona
     return None
 
 
+def get_user_proxy_counts(user_id: str, total_proxies: int, db_path: Optional[str] = None) -> Dict[int, int]:
+    """حساب عدد قلاع مستخدم معين على كل مؤشر بروكسي (0..total_proxies-1) لفصل قلاعه على بروكسيات مختلفة."""
+    counts = {i: 0 for i in range(total_proxies)}
+    clean_uid = (user_id or "").strip()
+    if not clean_uid or total_proxies <= 0:
+        return counts
+    _ensure_init(db_path)
+    try:
+        with get_connection(db_path) as conn:
+            rows = conn.execute(
+                "SELECT proxy_index, count(*) FROM castle_states WHERE (user_id = ? OR LOWER(user_id) = ?) AND proxy_index >= 0 GROUP BY proxy_index",
+                (clean_uid, clean_uid.lower())
+            ).fetchall()
+            for r in rows:
+                safe_idx = int(r[0]) % total_proxies
+                counts[safe_idx] = counts.get(safe_idx, 0) + int(r[1])
+    except Exception as e:
+        log.warning(f"⚠️ خطأ أثناء حساب توزيع بروكسيات المستخدم ({clean_uid}): {e}")
+    return counts
+
+
+def reset_all_castle_proxy_indexes(db_path: Optional[str] = None) -> int:
+    """إعادة تعيين proxy_index لجميع القلاع إلى -1 عند التبديل إلى حساب Webshare جديد."""
+    _ensure_init(db_path)
+    try:
+        with get_connection(db_path) as conn:
+            cur = conn.execute(
+                "UPDATE castle_states SET proxy_index = -1 WHERE proxy_index >= 0"
+            )
+            return cur.rowcount
+    except Exception as e:
+        log.warning(f"⚠️ تعذر إعادة تعيين proxy_index لجميع القلاع: {e}")
+        return 0
+
+
 def get_all_castle_proxy_counts(total_proxies: int, db_path: Optional[str] = None) -> Dict[int, int]:
     """حساب عدد القلاع المربوطة بكل مؤشر بروكسي (0..total_proxies-1) لتحقيق توزيع متوازن."""
     counts = {i: 0 for i in range(total_proxies)}

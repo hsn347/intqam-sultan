@@ -1,0 +1,17 @@
+{
+  "active_id": "ws_1795963197799",
+  "accounts": [
+    {
+      "id": "default",
+      "name": "الحساب الافتراضي",
+      "api_key": "2jvvi0xryjubgg224ub15mrk7sdb1y9g5zp7x5mw",
+      "created_at": 1795963116.5214226
+    },
+    {
+      "id": "ws_1795963197799",
+      "name": "cwcwecwec",
+      "api_key": "5gi6174tm8uxcv8gxd1tryeebpg3gberakot963x",
+      "created_at": 1795963197.7993863
+    }
+  ]
+}

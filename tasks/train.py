@@ -82,15 +82,29 @@ _ARMY_COSTS: Dict[str, Dict[str, int]] = {
     "701": {"1002": 35, "1003": 25},
     "702": {"1002": 60, "1003": 40},
     "703": {"1002": 90, "1003": 60},
-    "704": {"1002": 120, "1003": 80},
-    "705": {"1002": 160, "1003": 110, "1004": 5},
-    "706": {"1002": 210, "1003": 150, "1004": 10},
-    "707": {"1002": 270, "1003": 200, "1004": 15, "1005": 2},
-    "708": {"1002": 350, "1003": 260, "1004": 20, "1005": 4},
-    "709": {"1002": 450, "1003": 340, "1004": 25, "1005": 6},
-    "710": {"1002": 600, "1003": 450, "1004": 30, "1005": 8},
-    # الفخاخ (Traps 801..824)
+    "704": {"1002": 120, "1003": 72, "1004": 2},
+    "705": {"1002": 170, "1003": 102, "1004": 5},
+    "706": {"1002": 250, "1003": 150, "1004": 8},
+    "707": {"1002": 310, "1003": 186, "1004": 11, "1005": 4},
+    "708": {"1002": 420, "1003": 252, "1004": 14, "1005": 6},
+    "709": {"1002": 570, "1003": 342, "1004": 17, "1005": 8},
+    "710": {"1002": 780, "1003": 468, "1004": 20, "1005": 10},
+    # الفخاخ (Traps 801..825 — القيم الحرفية من armyinfo.lua)
     "801": {"1002": 250},
+    "802": {"1002": 500},
+    "803": {"1002": 600, "1004": 80},
+    "804": {"1002": 700, "1004": 80, "1005": 20},
+    "805": {"1002": 950, "1004": 100, "1005": 25},
+    "811": {"1002": 125, "1003": 125},
+    "812": {"1002": 250, "1003": 250},
+    "813": {"1002": 300, "1003": 300, "1004": 80},
+    "814": {"1002": 350, "1003": 350, "1004": 80, "1005": 20},
+    "815": {"1002": 475, "1003": 475, "1004": 100, "1005": 25},
+    "821": {"1003": 250},
+    "822": {"1003": 500},
+    "823": {"1003": 600, "1004": 80},
+    "824": {"1003": 700, "1004": 80, "1005": 20},
+    "825": {"1003": 950, "1004": 100, "1005": 25},
 }
 
 # سعة خيام الجيش الرسمية الأساسية من build205.lua
@@ -524,33 +538,55 @@ class TrainTask(BaseTask):
                 return int(binfo.get("lv", 0) or 0), int(binfo.get("state", 0) or 0)
         return 0, 0
 
-    def _calculate_auto_army_count(self, bid: str, armyid: int) -> dict:
+    def _calculate_auto_army_count(
+        self,
+        bid: str,
+        armyid: int,
+        res_ceiling: Optional[Dict[str, float]] = None,
+    ) -> dict:
         """
         حساب الحد الأقصى التلقائي لعدد القوات الممكن تدريبها بدقة 100% من الذاكرة الحية:
-          1. سقف الموارد (طعام، خشب، حديد، فضة).
+          1. سقف الموارد (طعام، خشب، حديد، فضة) مع مراعاة سقف الدورة res_ceiling لمنع القراءة القديمة بين الثكنات.
           2. سعة التدريب القصوى (خيام الجيش + مهارات الأمير + السمات العسكرية).
           3. الناتج = min(canTrain, resTrain).
         """
         aid_str = str(armyid)
         # جدول تكاليف الموارد المعتمد مباشرة في الذاكرة (من armyinfo.lua)
-        cost_res = _ARMY_COSTS.get(aid_str, {"1002": 100})
-
+        cost_res = _ARMY_COSTS.get(aid_str)
         city_ctrl = self.get_ctrl("cityCtrl")
-        reslist = city_ctrl.get("reslist") or city_ctrl.get("resList", {})
+        reslist = (city_ctrl.get("reslist") or city_ctrl.get("resList") or {}) if isinstance(city_ctrl, dict) else {}
 
-        # 1. سقف الموارد (resTrain)
+        # صمام أمان 0-Network: إذا كانت تكلفة الوحدة غير معروفة أو بيانات الموارد غائبة لا نرسل طلباً أبداً
+        if not cost_res or not isinstance(reslist, dict) or not reslist:
+            return {
+                "armyid": armyid,
+                "bid": str(bid),
+                "can_train_cap": 0,
+                "res_train_cap": 0,
+                "final_armycount": 0,
+                "has_enough_resources": False,
+                "missing_resources": ["بيانات الموارد/التكلفة غير متوفرة"],
+            }
+
+        # 1. سقف الموارد (resTrain) مع سقف محلي يمنع إعادة إنفاق موارد ثكنة سابقة قبل وصول NOTIFY_CITY
         res_train = 999999999
         missing_res = []
         res_names = {"1002": "طعام", "1003": "خشب", "1004": "حديد", "1005": "فضة", "1006": "ذهب"}
 
         for resid_str, cost_per_unit in cost_res.items():
-            cur_count = float(reslist.get(str(resid_str), 0) or 0)
+            r_key = str(resid_str)
+            cur_count = float(reslist.get(r_key, 0) or 0)
+            if res_ceiling and r_key in res_ceiling:
+                cur_count = min(cur_count, float(res_ceiling[r_key]))
+            if r_key == "1002":
+                # هامش أمان 1% لتغطية استهلاك الجيش المستمر للطعام أثناء الإرسال
+                cur_count = cur_count * 0.99
             if cost_per_unit > 0:
                 affordable = int(cur_count // cost_per_unit)
                 if affordable < res_train:
                     res_train = affordable
                 if affordable == 0:
-                    missing_res.append(res_names.get(str(resid_str), str(resid_str)))
+                    missing_res.append(res_names.get(r_key, r_key))
 
         # 2. سعة التدريب القصوى للمبنى (canTrain) وفق خوارزمية اللعبة الرسمية (armyLogic.getMaxTrainCount)
         # خيام الجيش (Military Tents - bid: 205): المستوى الأساسي من build205 + نجوم الهيبة من buildstar205
@@ -853,6 +889,7 @@ class TrainTask(BaseTask):
 
         trained_summary: List[Dict[str, Any]] = []
         busy_summary: List[Dict[str, Any]] = []
+        res_ceiling: Dict[str, float] = {}
 
         for t_key in self.selected_types:
             if not self.conn or not getattr(self.conn, "is_connected", False):
@@ -891,8 +928,8 @@ class TrainTask(BaseTask):
             prefix = meta["prefix"]
             armyid = prefix + effective_tier
 
-            # حساب الحد الأقصى للموارد والسعة من الذاكرة الحية
-            calc = self._calculate_auto_army_count(bid, armyid)
+            # حساب الحد الأقصى للموارد والسعة من الذاكرة الحية (مع سقف الموارد المتبقية في الدورة)
+            calc = self._calculate_auto_army_count(bid, armyid, res_ceiling=res_ceiling)
             if not calc["has_enough_resources"]:
                 missing_str = ", ".join(calc["missing_resources"]) if calc["missing_resources"] else "الموارد"
                 self.log(f"⚠️ تعذر تدريب {b_name} لعدم كفاية الموارد (نقص في: {missing_str})")
@@ -914,6 +951,15 @@ class TrainTask(BaseTask):
             success, actual_count, err_reason = await self._train_adaptive(bid, armyid, initial_count)
 
             if success:
+                # تحديث السقف المحلي للموارد المنفقة (قراءة فقط — دون تعديل init_data)
+                city_ctrl_now = self.get_ctrl("cityCtrl")
+                reslist_now = (city_ctrl_now.get("reslist") or city_ctrl_now.get("resList") or {}) if isinstance(city_ctrl_now, dict) else {}
+                for r_id, unit_cost in (_ARMY_COSTS.get(str(armyid)) or {}).items():
+                    r_key = str(r_id)
+                    cur_v = float(reslist_now.get(r_key, 0) or 0)
+                    if r_key in res_ceiling:
+                        cur_v = min(cur_v, res_ceiling[r_key])
+                    res_ceiling[r_key] = max(0.0, cur_v - (unit_cost * actual_count))
                 self.log(f"✅ تم بدء تدريب {actual_count} وحدة من {b_icon} [{b_name}] (مستوى {effective_tier}) بنجاح! 🎉")
                 trained_summary.append({
                     "type": b_name,
@@ -924,7 +970,7 @@ class TrainTask(BaseTask):
                 })
             else:
                 self.log(f"⚠️ تعذر بدء تدريب {b_name} (السبب: {err_reason})")
-                if err_reason == "انقطاع الاتصال بالبوابة":
+                if err_reason in ("انقطاع الاتصال بالبوابة", "كود سيرفر: 2"):
                     break
 
             await asyncio.sleep(round(random.uniform(1.2, 2.0), 2))

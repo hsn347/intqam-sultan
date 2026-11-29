@@ -1,14 +1,20 @@
 {
   "residential": {
     "users": {},
-    "castles": {}
+    "castles": {
+      "pgsrmfxtkbtrr@gmail.com": "socks5://tusabdgv:2nr895xy813r@195.40.137.196:5917",
+      "beetoo3@hotmail.com": "socks5://tusabdgv:2nr895xy813r@103.130.178.128:5792"
+    }
   },
   "free": {
     "users": {},
     "castles": {}
   },
   "users": {},
-  "castles": {},
-  "active_mode": "direct",
-  "updated_at": 1795607885.5493462
+  "castles": {
+    "pgsrmfxtkbtrr@gmail.com": "socks5://tusabdgv:2nr895xy813r@195.40.137.196:5917",
+    "beetoo3@hotmail.com": "socks5://tusabdgv:2nr895xy813r@103.130.178.128:5792"
+  },
+  "active_mode": "residential",
+  "updated_at": 1795968938.5750418
 }

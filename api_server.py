@@ -3009,6 +3009,43 @@ def admin_proxy_unbind(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(
         return _proxy_op_response(unbind_user(user_id))
     raise HTTPException(status_code=400, detail="يجب تحديد قلعة أو مستخدم")
 
+
+@app.get("/api/admin/proxies/webshare-accounts")
+def admin_list_webshare_accounts(admin: Dict[str, Any] = Depends(require_admin)):
+    """استعلام قائمة حسابات Webshare المحفوظة والحساب المعتمد حالياً."""
+    from proxy import list_webshare_accounts
+    return list_webshare_accounts()
+
+
+@app.post("/api/admin/proxies/webshare-accounts")
+def admin_add_webshare_account(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
+    """إضافة حساب Webshare جديد (اسم + API Key)."""
+    from proxy import add_webshare_account
+    res = add_webshare_account(str(payload.get("name", "") or ""), str(payload.get("api_key", "") or ""))
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("msg") or "فشل إضافة الحساب")
+    return {"status": "ok", **res}
+
+
+@app.delete("/api/admin/proxies/webshare-accounts/{account_id}")
+def admin_delete_webshare_account(account_id: str, admin: Dict[str, Any] = Depends(require_admin)):
+    """حذف حساب Webshare غير نشط."""
+    from proxy import delete_webshare_account
+    res = delete_webshare_account(account_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("msg") or "فشل حذف الحساب")
+    return {"status": "ok", **res}
+
+
+@app.post("/api/admin/proxies/webshare-accounts/{account_id}/activate")
+def admin_activate_webshare_account(account_id: str, admin: Dict[str, Any] = Depends(require_admin)):
+    """اعتماد حساب Webshare وفك ربط القلاع من الحساب السابق لتتوزع تلقائياً على بروكسيات الحساب الجديد."""
+    from proxy import activate_webshare_account
+    res = activate_webshare_account(account_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=400, detail=res.get("msg") or "فشل اعتماد الحساب")
+    return {"status": "ok", **res}
+
 @app.get("/api/admin/network-mode")
 def admin_network_mode(admin: Dict[str, Any] = Depends(require_admin)):
     """استعلام نمط الشبكة المعتمد (residential أو free أو direct)."""

@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from tasks.base_task import BaseTask, TaskResult
 from tasks.train import (
+    _ARMY_COSTS,
     BID_TO_QUEUE_TYPE,
     BID_TO_DAILY_QUEST,
     BUILDING_TROOP_MAP,
@@ -247,7 +248,8 @@ class DailyTrainTask(BaseTask):
         busy_list: List[str] = []
         is_disconnected = False
 
-        # 2. فحص وتدريب كل نوع من القوات الخمس
+        # 2. فحص وتدريب كل نوع من القوات الخمس (مع سقف موارد محلي لمنع كود 2 عند تأخر NOTIFY_CITY)
+        res_ceiling: Dict[str, float] = {}
         for t_key, q_info in DAILY_TRAIN_QUESTS.items():
             if not self.conn or not getattr(self.conn, "is_connected", False):
                 self.log("⚠️ تم رصد انقطاع الاتصال بالبوابة، التوقف فوراً عن تدريب بقية القوات.")
@@ -290,8 +292,8 @@ class DailyTrainTask(BaseTask):
                 busy_list.append(t_name)
                 continue
 
-            # هـ) حساب السعة والموارد لتدريب 250 وحدة رتبة 1
-            calc = self._train_engine._calculate_auto_army_count(bid, armyid)
+            # هـ) حساب السعة والموارد لتدريب 250 وحدة رتبة 1 (مع سقف الموارد المتبقية في الدورة)
+            calc = self._train_engine._calculate_auto_army_count(bid, armyid, res_ceiling=res_ceiling)
             if not calc["has_enough_resources"]:
                 missing_str = ", ".join(calc["missing_resources"]) if calc["missing_resources"] else "الموارد"
                 self.log(f"⚠️ تعذر تدريب {t_name} للنشاط اليومي لنقص {missing_str}.")
@@ -307,6 +309,15 @@ class DailyTrainTask(BaseTask):
             success, actual_count, err_reason = await self._train_engine._train_adaptive(bid, armyid, target_count)
 
             if success:
+                # تحديث السقف المحلي للموارد المنفقة (قراءة فقط — دون تعديل init_data)
+                city_ctrl_now = self.get_ctrl("cityCtrl")
+                reslist_now = (city_ctrl_now.get("reslist") or city_ctrl_now.get("resList") or {}) if isinstance(city_ctrl_now, dict) else {}
+                for r_id, unit_cost in (_ARMY_COSTS.get(str(armyid)) or {}).items():
+                    r_key = str(r_id)
+                    cur_v = float(reslist_now.get(r_key, 0) or 0)
+                    if r_key in res_ceiling:
+                        cur_v = min(cur_v, res_ceiling[r_key])
+                    res_ceiling[r_key] = max(0.0, cur_v - (unit_cost * actual_count))
                 self.log(f"✅ تم بدء تدريب {actual_count} وحدة من {t_icon} [{t_name}] (مستوى 1) للنشاط اليومي بنجاح! 🎉")
                 trained_list.append({
                     "type": t_name,
@@ -318,6 +329,8 @@ class DailyTrainTask(BaseTask):
                 self.log(f"⚠️ تعذر بدء تدريب {t_name} للنشاط اليومي (السبب: {err_reason})")
                 if err_reason == "انقطاع الاتصال بالبوابة" or not self.conn or not getattr(self.conn, "is_connected", False):
                     is_disconnected = True
+                    break
+                if err_reason == "كود سيرفر: 2":
                     break
 
             if not self.conn or not getattr(self.conn, "is_connected", False):
