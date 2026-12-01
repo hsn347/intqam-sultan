@@ -825,6 +825,9 @@ class LiveMemoryEngine:
         "608": ("_handle_notify_command_hall", ("commandHallCtrl", "commandHall"), True),
         "COMMAND_HALL": ("_handle_notify_command_hall", ("commandHallCtrl", "commandHall"), True),
         "NOTIFY_COMMAND_HALL": ("_handle_notify_command_hall", ("commandHallCtrl", "commandHall"), True),
+        "595": ("_handle_notify_nebula_tower", ("nebulaTowerCtrl",), True),
+        "NEBULA_TOWER": ("_handle_notify_nebula_tower", ("nebulaTowerCtrl",), True),
+        "NOTIFY_NEBULA_TOWER": ("_handle_notify_nebula_tower", ("nebulaTowerCtrl",), True),
         "12": ("_handle_notify_quest", ("questCtrl",), True),
         "QUEST": ("_handle_notify_quest", ("questCtrl",), True),
         "NOTIFY_QUEST": ("_handle_notify_quest", ("questCtrl",), True),
@@ -1642,6 +1645,7 @@ class LiveMemoryEngine:
                 "_handle_notify_technology",
                 "_handle_notify_duel_cooldown",
                 "_handle_notify_divine_beast",
+                "_handle_notify_nebula_tower",
             ):
                 keys = detail.get("keys", []) if isinstance(detail, dict) else []
                 keys_str = f" ({', '.join(str(k) for k in keys[:3])})" if keys else ""
@@ -1670,6 +1674,7 @@ class LiveMemoryEngine:
                     "exaltedPrivilegeCtrl": "امتياز السمو",
                     "divineBeastCtrl": "الوحش الإلهي",
                     "heroComboSkillCtrl": "مهارات الحشد",
+                    "nebulaTowerCtrl": "برج السحاب",
                 }
                 lbl = ctrl_labels.get(target_ctrl, target_ctrl or "متحكم")
                 parts.append(f"{lbl}{keys_str}")
@@ -2678,7 +2683,7 @@ class LiveMemoryEngine:
         }
 
     def _handle_notify_world_update(self, notify_data: Any) -> Dict[str, Any]:
-        """Synchronizes NOTIFY_WORLD_UPDATE (2): updates kingdomMapCtrl.isSafe (strictly for own castle UID) & world state."""
+        """Synchronizes NOTIFY_WORLD_UPDATE (2): updates kingdomMapCtrl.isSafe (strictly for own castle UID), maxNpcLevel (wordMsgType=29), maxMapNpcLevel (wordMsgType=40) & world state."""
         km = self.init_data.setdefault("kingdomMapCtrl", {})
         my_uid = self._resolve_owner_uid()
         items = notify_data if isinstance(notify_data, list) else [notify_data]
@@ -2687,17 +2692,41 @@ class LiveMemoryEngine:
             if not isinstance(it, dict):
                 continue
             w_type = str(it.get("wordMsgType") or it.get("worldMsgType") or it.get("msgType") or it.get("type") or "").strip()
-            ret = it.get("retData") if isinstance(it.get("retData"), dict) else it
+            data_obj = it.get("data") if isinstance(it.get("data"), dict) else {}
+            ret = it.get("retData") if isinstance(it.get("retData"), dict) else (data_obj if data_obj else it)
             if "isSafe" in ret or w_type in ("protectStatus", "2"):
-                pkt_uid = str(ret.get("uid") or ret.get("playerID") or it.get("uid") or it.get("playerID") or "").strip()
+                pkt_uid = str(
+                    ret.get("uid") or ret.get("playerID")
+                    or data_obj.get("uid") or data_obj.get("playerID")
+                    or it.get("uid") or it.get("playerID") or ""
+                ).strip()
                 if pkt_uid in ("", "0") or not my_uid or pkt_uid == my_uid:
                     km["isSafe"] = bool(ret.get("isSafe", False))
                     keys.append(f"isSafe={km['isSafe']}")
+            # مطابق لـ kingdomMapCell:noticeMsg (wordMsgType=29 -> msg.data.maxNpcLevel, wordMsgType=40 -> msg.data.maxMapNpcLevel)
             for fk in ("maxNpcLevel", "maxMapNpcLevel", "changeMapId", "kingdomId"):
-                if fk in ret:
-                    km[fk] = copy.deepcopy(ret[fk])
-                    keys.append(fk)
+                for src in (data_obj, ret, it):
+                    if isinstance(src, dict) and fk in src and src[fk] is not None:
+                        km[fk] = copy.deepcopy(src[fk])
+                        keys.append(f"{fk}={km[fk]}" if fk in ("maxNpcLevel", "maxMapNpcLevel") else fk)
+                        break
         return {"ctrl": "kingdomMapCtrl", "updated": bool(keys), "keys": keys}
+
+    def _handle_notify_nebula_tower(self, notify_data: Any) -> Dict[str, Any]:
+        """Synchronizes NOTIFY_NEBULA_TOWER (595): updates nebulaTowerCtrl (level, exp, dailyExp, isLock, season) matching nebulaActivityCtrl:towerNotifyHandler."""
+        ctrl = self.init_data.setdefault("nebulaTowerCtrl", {})
+        if not isinstance(ctrl, dict):
+            ctrl = {}
+            self.init_data["nebulaTowerCtrl"] = ctrl
+        items = notify_data if isinstance(notify_data, list) else [notify_data]
+        keys: List[str] = []
+        for content in items:
+            if not isinstance(content, dict):
+                continue
+            for k, v in content.items():
+                ctrl[k] = copy.deepcopy(v)
+                keys.append(f"{k}={v}" if k == "level" else str(k))
+        return {"ctrl": "nebulaTowerCtrl", "updated": bool(keys), "keys": keys}
 
     def _handle_notify_login_reward(self, notify_data: Any) -> Dict[str, Any]:
         """Synchronizes NOTIFY_DAILYLOGIN_REWARD (18) for merchant_ship (loginRewardCtrl)."""

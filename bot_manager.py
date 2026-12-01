@@ -783,6 +783,14 @@ class CastleBot:
                 is_proxied = False
             socket_peer = ""
 
+        live_skin = None
+        if self.conn and getattr(self.conn, "init_data", None):
+            try:
+                from core.castle_skin import resolve_castle_skin_model
+                live_skin = resolve_castle_skin_model(self.conn.init_data)
+            except Exception:
+                live_skin = None
+
         return {
             "castle_id": self.castle_id or self.email,
             "email": self.email,
@@ -799,6 +807,7 @@ class CastleBot:
             "is_password_error": self.is_password_error,
             "seal_type": self.seal_type,
             "seal_reason": self.seal_reason,
+            "castle_skin": live_skin,
             "uptime_seconds": uptime_sec,
             "start_time": self.start_time,
             "iteration": self.iteration,
@@ -1101,6 +1110,9 @@ class CastleBot:
                 or ""
             )
 
+            from core.castle_skin import resolve_castle_skin_model
+            castle_skin = resolve_castle_skin_model(data, castle_level=c_lv)
+
             castle_info = {
                 "lord_name": lord_name,
                 "castle_name": f"قلعة {lord_name}",
@@ -1111,6 +1123,7 @@ class CastleBot:
                 "gold": gold,
                 "imageId": base.get("imageId", ""),
                 "avatar": base.get("avatar", ""),
+                "castle_skin": castle_skin,
                 "server_id": self.creds.kingdom_id if self.creds else None,
                 "alliance_name": alliance_name,
                 "coordinates": {"x": coord_x, "y": coord_y},

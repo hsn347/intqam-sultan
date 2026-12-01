@@ -284,18 +284,19 @@ const TaskAccordionContext = React.createContext<TaskAccordionContextValue>({
 
 /** صف مهمة متوافق مع الجوال: التفعيل منفصل عن فتح الخيارات + شارة ملخص ذكية */
 function TaskRow({
-  id, img, emoji, label, desc, summary, summaryTone = 'default', enabled, onToggle, children, comingSoon = true, badge, alwaysOpen = false,
+  id, img, emoji, label, desc, summary, summaryTone = 'default', enabled, onToggle, children, comingSoon = true, badge, alwaysOpen = false, openWithToggle = false,
 }: {
   id?: string; img?: string; emoji?: string; label: string; desc?: React.ReactNode;
   summary?: React.ReactNode; summaryTone?: 'default' | 'accent' | 'warning';
   enabled: boolean; onToggle: (v: boolean) => void;
-  children?: React.ReactNode; comingSoon?: boolean; badge?: React.ReactNode; alwaysOpen?: boolean;
+  children?: React.ReactNode; comingSoon?: boolean; badge?: React.ReactNode; alwaysOpen?: boolean; openWithToggle?: boolean;
 }) {
   const { t } = useTranslation()
   const { expandedTaskId, toggleTask } = React.useContext(TaskAccordionContext)
   const taskId = id || label
   const hasOptions = Boolean(children)
-  const isOpen = hasOptions && !comingSoon && (alwaysOpen || expandedTaskId === taskId)
+  const isAccordion = hasOptions && !alwaysOpen && !openWithToggle
+  const isOpen = hasOptions && !comingSoon && (alwaysOpen || (openWithToggle ? enabled : expandedTaskId === taskId))
 
   return (
     <div
@@ -320,8 +321,8 @@ function TaskRow({
         onClick={() => {
           if (comingSoon) return
           // الصف ذو الخيارات القابلة للطي: النقر يفتحها/يطويها، والتفعيل بالمفتاح.
-          // الصف بلا خيارات أو الخيارات المفتوحة دائماً (alwaysOpen): النقر يبدّل التفعيل
-          if (hasOptions && !alwaysOpen) {
+          // الصف بلا خيارات أو المرتبط بالتفعيل (alwaysOpen / openWithToggle): النقر يبدّل التفعيل
+          if (isAccordion) {
             toggleTask(taskId)
             return
           }
@@ -374,7 +375,7 @@ function TaskRow({
                 {desc}
               </div>
             )}
-            {hasOptions && !comingSoon && !alwaysOpen && summary && (
+            {isAccordion && !comingSoon && summary && (
               <div
                 className={clsx(
                   'text-[11px] truncate leading-snug',
@@ -393,7 +394,7 @@ function TaskRow({
 
         {/* الطرف الأيسر: زر الخيارات الملائم لإبهام الجوال + زر التفعيل Toggle */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-          {hasOptions && !comingSoon && !alwaysOpen && (
+          {isAccordion && !comingSoon && (
             <button
               type="button"
               aria-label="Toggle options"
@@ -858,6 +859,7 @@ function TaskTabContentInner({
         ...(patch as Record<string, unknown>),
       }
       if (key === 'march_manager') {
+        delete merged.formation_id
         const mmAny = merged as any
         merged.enabled = Boolean(
           mmAny.treasure_escort?.enabled ||
@@ -1093,7 +1095,7 @@ function TaskTabContentInner({
             id="gather_resources"
             img="/images/gather/icon_map_mineral_collect.png"
             label={t('tasks.gatherResources')}
-            alwaysOpen
+            openWithToggle
             enabled={Boolean(gr.enabled)}
             onToggle={v => updateGatherResources({ enabled: v }, 150)}
             comingSoon={false}
@@ -1176,7 +1178,7 @@ function TaskTabContentInner({
           id="train"
           img="/images/soldiers/icon_building_training_finish.png"
           label={t('tasks.militaryTraining')}
-          alwaysOpen
+          openWithToggle
           enabled={tr.enabled}
           onToggle={toggle('train')}
           comingSoon={false}
@@ -1258,7 +1260,7 @@ function TaskTabContentInner({
     const hm: any = mm.hunt_monsters || { enabled: false, monster_type: 'normal', monster_level: 0 }
     const expRuins: any = mm.explore_ruins || { enabled: false, explore_time: 14400, formation: 1 }
     const te: any = mm.treasure_escort || { enabled: false }
-    const activeFormationId = Number(mm.formation_id ?? expRuins.formation ?? 1)
+    const ruinsFormation = Number(expRuins.formation ?? mm.formation_id ?? 1) || 1
 
     const RUINS_DURATIONS = [
       { sec: 900,   labelKey: 'tasks.ruins15m', fallback: '15 دقيقة' },
@@ -1280,16 +1282,17 @@ function TaskTabContentInner({
     const ruinsEnabled = Boolean(expRuins.enabled ?? false)
     const ruinsExploreSec = normalizeRuinsSec(expRuins.explore_time ?? 14400)
 
-    const updateRuins = (patch: { enabled?: boolean; explore_time?: number }) => {
+    const updateRuins = (patch: { enabled?: boolean; explore_time?: number; formation?: number }) => {
       const nextEnabled = patch.enabled !== undefined ? patch.enabled : ruinsEnabled
       const nextSec = patch.explore_time !== undefined ? normalizeRuinsSec(patch.explore_time) : ruinsExploreSec
+      const nextFormation = patch.formation !== undefined ? patch.formation : ruinsFormation
       update(
         'march_manager',
         {
           explore_ruins: {
             enabled: nextEnabled,
             explore_time: nextSec,
-            formation: activeFormationId,
+            formation: nextFormation,
           },
         } as any,
         150
@@ -1320,22 +1323,6 @@ function TaskTabContentInner({
       { id: 4, img: '/images/combat/slot4.png' },
     ]
 
-    // تحديث التشكيلة الموحدة في رأس قسم الهجوم (تنطبق على الوحوش + وحوش السحاب + الأطلال فقط)
-    const setCombatFormation = (slotId: number) => {
-      update(
-        'march_manager',
-        {
-          formation_id: slotId,
-          explore_ruins: {
-            enabled: ruinsEnabled,
-            explore_time: ruinsExploreSec,
-            formation: slotId,
-          },
-        } as any,
-        150
-      )
-    }
-
     const setMonsterOption = (type: 'normal' | 'nebula', enabled: boolean, level?: number) => {
       const targetLv = level !== undefined ? level : (type === 'nebula' ? nebulaLevel : normalLevel)
       update(
@@ -1362,68 +1349,7 @@ function TaskTabContentInner({
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        {/* رأس قسم الهجوم: اختيار التشكيلة الموحدة لجميع مهام القسم ما عدا قافلة الغنيمة */}
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-            padding: '10px 12px',
-            background: 'rgba(255,255,255,0.03)',
-            border: '1px solid rgba(255,255,255,0.08)',
-            borderRadius: '12px',
-          }}
-        >
-          <SectionLabel text={t('tasks.formation', 'تشكيلة')} />
-          <div className="gap-1.5 sm:gap-2 grid grid-cols-4">
-            {FORMATION_SLOTS.map(slot => {
-              const isSelected = activeFormationId === slot.id
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  onClick={() => setCombatFormation(slot.id)}
-                  className={clsx('task-res-card', isSelected ? 'selected' : 'unselected')}
-                  style={{
-                    minHeight: '52px',
-                    padding: '7px 4px',
-                    borderRadius: '10px',
-                    border: isSelected
-                      ? '1.5px solid rgba(var(--theme-primary-rgb),0.65)'
-                      : '1px solid rgba(255,255,255,0.10)',
-                    background: isSelected
-                      ? 'rgba(var(--theme-primary-rgb),0.14)'
-                      : 'rgba(255,255,255,0.04)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '4px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <img
-                    src={slot.img}
-                    alt={`${t('tasks.formation', 'تشكيلة')} ${slot.id}`}
-                    style={{ width: '28px', height: '28px', objectFit: 'contain' }}
-                  />
-                  <span
-                    style={{
-                      fontSize: '11.5px',
-                      fontWeight: isSelected ? 700 : 500,
-                      color: isSelected ? 'var(--theme-primary-light)' : '#9ca3af',
-                    }}
-                  >
-                    <span className="sm:hidden">{slot.id}</span>
-                    <span className="hidden sm:inline">{t('tasks.formation', 'تشكيلة')} {slot.id}</span>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* 1) الوحوش (العادية: 1–40 أو 0 تلقائي) */}
+        {/* 1) الوحوش (العادية: 1–40 أو 0 تلقائي — تشكيل تلقائي ذكي) */}
         <TaskRow
           id="combat_monsters"
           img="/images/combat/monster_all.png"
@@ -1474,44 +1400,98 @@ function TaskTabContentInner({
           label={t('tasks.ruins', 'الأطلال')}
           summary={(() => {
             const d = RUINS_DURATIONS.find(x => x.sec === ruinsExploreSec) || RUINS_DURATIONS[2]
-            return t(d.labelKey, d.fallback)
+            return `${t(d.labelKey, d.fallback)} • ${t('tasks.formation', 'تشكيلة')} ${ruinsFormation}`
           })()}
           enabled={ruinsEnabled}
           onToggle={v => updateRuins({ enabled: v })}
           comingSoon={false}
         >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <SectionLabel text={t('tasks.marchDuration', 'مدة المسيرة')} />
-            <div className="gap-2 grid grid-cols-2 sm:grid-cols-4">
-              {RUINS_DURATIONS.map(d => {
-                const isSelected = ruinsExploreSec === d.sec
-                return (
-                  <button
-                    key={d.sec}
-                    type="button"
-                    onClick={() => updateRuins({ explore_time: d.sec })}
-                    className={clsx('task-troop-btn', isSelected ? 'selected' : 'unselected')}
-                    style={{
-                      minHeight: '42px',
-                      padding: '8px 6px',
-                      borderRadius: '9px',
-                      border: isSelected
-                        ? '1.5px solid rgba(var(--theme-primary-rgb),0.65)'
-                        : '1px solid rgba(255,255,255,0.10)',
-                      background: isSelected
-                        ? 'rgba(var(--theme-primary-rgb),0.14)'
-                        : 'rgba(255,255,255,0.04)',
-                      color: isSelected ? 'var(--theme-primary-light)' : '#9ca3af',
-                      fontSize: '12px',
-                      fontWeight: isSelected ? 700 : 500,
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                    }}
-                  >
-                    {t(d.labelKey, d.fallback)}
-                  </button>
-                )
-              })}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {/* اختيار التشكيلة المحفوظة الخاصة بالأطلال */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <SectionLabel text={t('tasks.formation', 'تشكيلة')} />
+              <div className="gap-1.5 sm:gap-2 grid grid-cols-4">
+                {FORMATION_SLOTS.map(slot => {
+                  const isSelected = ruinsFormation === slot.id
+                  return (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => updateRuins({ formation: slot.id })}
+                      className={clsx('task-res-card', isSelected ? 'selected' : 'unselected')}
+                      style={{
+                        minHeight: '52px',
+                        padding: '7px 4px',
+                        borderRadius: '10px',
+                        border: isSelected
+                          ? '1.5px solid rgba(var(--theme-primary-rgb),0.65)'
+                          : '1px solid rgba(255,255,255,0.10)',
+                        background: isSelected
+                          ? 'rgba(var(--theme-primary-rgb),0.14)'
+                          : 'rgba(255,255,255,0.04)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '4px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <img
+                        src={slot.img}
+                        alt={`${t('tasks.formation', 'تشكيلة')} ${slot.id}`}
+                        style={{ width: '28px', height: '28px', objectFit: 'contain' }}
+                      />
+                      <span
+                        style={{
+                          fontSize: '11.5px',
+                          fontWeight: isSelected ? 700 : 500,
+                          color: isSelected ? 'var(--theme-primary-light)' : '#9ca3af',
+                        }}
+                      >
+                        <span className="sm:hidden">{slot.id}</span>
+                        <span className="hidden sm:inline">{t('tasks.formation', 'تشكيلة')} {slot.id}</span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* مدة المسيرة */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <SectionLabel text={t('tasks.marchDuration', 'مدة المسيرة')} />
+              <div className="gap-2 grid grid-cols-2 sm:grid-cols-4">
+                {RUINS_DURATIONS.map(d => {
+                  const isSelected = ruinsExploreSec === d.sec
+                  return (
+                    <button
+                      key={d.sec}
+                      type="button"
+                      onClick={() => updateRuins({ explore_time: d.sec })}
+                      className={clsx('task-troop-btn', isSelected ? 'selected' : 'unselected')}
+                      style={{
+                        minHeight: '42px',
+                        padding: '8px 6px',
+                        borderRadius: '9px',
+                        border: isSelected
+                          ? '1.5px solid rgba(var(--theme-primary-rgb),0.65)'
+                          : '1px solid rgba(255,255,255,0.10)',
+                        background: isSelected
+                          ? 'rgba(var(--theme-primary-rgb),0.14)'
+                          : 'rgba(255,255,255,0.04)',
+                        color: isSelected ? 'var(--theme-primary-light)' : '#9ca3af',
+                        fontSize: '12px',
+                        fontWeight: isSelected ? 700 : 500,
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      {t(d.labelKey, d.fallback)}
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           </div>
         </TaskRow>
@@ -1564,7 +1544,7 @@ function TaskTabContentInner({
           id="watermill"
           img="/images/watermill/uretimbonusust.png"
           label={t('tasks.watermillBonus')}
-          alwaysOpen
+          openWithToggle
           enabled={Boolean(wm.enabled)}
           onToggle={v => update('watermill' as any, { enabled: v })}
           comingSoon={false}
@@ -1777,7 +1757,7 @@ function TaskTabContentInner({
           id="resource_help"
           img="/images/transport/transport.png"
           label={t('tasks.transportResources', 'مساعدة الموارد')}
-          alwaysOpen
+          openWithToggle
           enabled={helpEnabled}
           onToggle={v => updateResourceHelp({ enabled: v }, 150)}
           comingSoon={false}

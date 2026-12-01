@@ -277,6 +277,41 @@ SPEEDUP_ITEMS: List[Tuple[int, int, str]] = [
     (500606, 60,    "تسريع عام دقيقة"),
 ]
 
+# السقف الزمني الأقصى لتسريع النشاط الداخلي لمباني متطلبات القلعة: 14 يوماً
+MAX_INTERNAL_ACTIVITY_SPEEDUP_SECONDS: int = 14 * 86400
+
+# أدوات التسريع العام (5006xx) والخاصة بكل نشاط داخلي (itemdescribe.lua & backpackCtrl.lua:931-999)
+GENERAL_SPEEDUP_ITEMS: List[Tuple[int, int]] = [
+    (500605, 86400), (500604, 43200), (500603, 28800), (500602, 3600),
+    (500608, 1800), (500607, 900), (500601, 300), (500606, 60),
+]
+_TRAIN_SPEEDUP_ITEMS: List[Tuple[int, int]] = [
+    (500905, 86400), (500904, 43200), (500903, 28800), (500902, 7200),
+    (500907, 3600), (500909, 1800), (500908, 900), (500901, 300), (500906, 60),
+]
+_TRAP_SPEEDUP_ITEMS: List[Tuple[int, int]] = [
+    (501005, 86400), (501004, 43200), (501003, 28800), (501002, 7200),
+    (501007, 3600), (501009, 1800), (501008, 900), (501001, 300), (501006, 60),
+]
+_TECH_SPEEDUP_ITEMS: List[Tuple[int, int]] = [
+    (500805, 86400), (500804, 43200), (500803, 28800), (500802, 7200),
+    (500807, 3600), (500809, 1800), (500808, 900), (500801, 300), (500806, 60),
+]
+_CURE_SPEEDUP_ITEMS: List[Tuple[int, int]] = [
+    (500705, 86400), (500704, 43200), (500703, 28800), (500702, 7200),
+    (500707, 3600), (500710, 1800), (500709, 900), (500701, 300), (500706, 60),
+]
+INTERNAL_SPEEDUP_ITEMS_BY_QTYPE: Dict[str, List[Tuple[int, int]]] = {
+    "1203": _TRAIN_SPEEDUP_ITEMS,
+    "1204": _TRAIN_SPEEDUP_ITEMS,
+    "1205": _TRAIN_SPEEDUP_ITEMS,
+    "1206": _TRAIN_SPEEDUP_ITEMS,
+    "1207": _TRAP_SPEEDUP_ITEMS,
+    "1212": _TECH_SPEEDUP_ITEMS,
+    "1202": _CURE_SPEEDUP_ITEMS,
+    "1229": [],
+}
+
 # كاش حفظ متطلبات المباني المحملة
 _BUILDINGS_CONFIG_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
 
@@ -410,6 +445,183 @@ class BuildingTask(BaseTask):
                 return True, f"{act_name} (متبقٍ: {format_duration(rem)})"
 
         return False, ""
+
+    def _get_internal_activity_remain(self, bid: str) -> Tuple[Optional[str], float]:
+        """إرجاع (qtype, remain_sec) للنشاط الداخلي الجاري في المبنى من الذاكرة الحية (0-Network)"""
+        qtype = BUILDING_INTERNAL_QUEUES.get(str(bid))
+        if not qtype:
+            return None, 0.0
+        qctrl = self.get_ctrl("queueCtrl")
+        if not isinstance(qctrl, dict):
+            return qtype, 0.0
+        q_info = qctrl.get(str(qtype))
+        if not isinstance(q_info, dict):
+            return qtype, 0.0
+        st = float(q_info.get("starttime", 0) or 0)
+        tt = float(q_info.get("totaltime", 0) or 0)
+        rem = max(0.0, (st + tt) - time.time()) if st > 0 else float(q_info.get("ottime", 0) or tt)
+        return qtype, rem
+
+    def _can_afford_upgrade_preflight(self, bid: str, target_lv: int) -> Tuple[bool, str]:
+        """فحص مسبق (0-Network) لتوفر أوسمة/أدوات الترقية والموارد قبل حرق أي بطاقة تسريع على نشاط داخلي"""
+        cfg = get_building_level_config(str(bid), int(target_lv))
+        bag = self.get_ctrl("backpackCtrl") or {}
+        for iid_str, req_cnt in {**cfg.get("costWEs", {}), **cfg.get("costTools", {})}.items():
+            if int(req_cnt) > 0:
+                val = bag.get(str(iid_str), 0)
+                curr_cnt = int(val.get("count", 0)) if isinstance(val, dict) else int(val or 0)
+                if curr_cnt < int(req_cnt):
+                    it_title = "وسام الحرب (301101)" if str(iid_str) == "301101" else f"أداة #{iid_str}"
+                    return False, f"نقص {it_title} ({curr_cnt}/{req_cnt})"
+        if not bool(self.config.get("auto_open_chests", True)):
+            city = self._get_city_ctrl()
+            reslist = city.get("reslist", {}) or city.get("resList", {}) if isinstance(city, dict) else {}
+            for r_id, amt in cfg.get("costRes", {}).items():
+                if float(reslist.get(str(r_id), 0) or 0) < float(amt):
+                    return False, "نقص موارد للترقية (فتح الصناديق معطل)"
+        return True, ""
+
+    def _plan_internal_speedup_items(self, qtype: str, remain_sec: float) -> Optional[Tuple[List[Dict[str, int]], int]]:
+        """
+        تخطيط أدوات تسريع النشاط الداخلي حتى الاكتمال 100% مع هامش أمان +5 ثوانٍ ضد فارق الساعة (0-Network):
+        - يستخدم الأدوات المتخصصة أولاً ثم العامة (5006xx)، بدون mode "0" لأن الأنشطة الداخلية لا تدعم التسريع المجاني.
+        - يعيد None إذا تجاوز المتبقي 14 يوماً أو لم تكفِ الحقيبة لإنهاء النشاط بالكامل (الكل أو لا شيء).
+        """
+        if remain_sec <= 0 or remain_sec > MAX_INTERNAL_ACTIVITY_SPEEDUP_SECONDS:
+            return None
+        target_sec = float(remain_sec) + 5.0
+        bag = self.get_ctrl("backpackCtrl") or {}
+        specialized = INTERNAL_SPEEDUP_ITEMS_BY_QTYPE.get(str(qtype), [])
+        ordered_items = list(specialized) + list(GENERAL_SPEEDUP_ITEMS)
+
+        avail_map: Dict[int, int] = {}
+        for item_id, _ in ordered_items:
+            val = bag.get(str(item_id), 0)
+            avail_map[item_id] = int(val.get("count", 0)) if isinstance(val, dict) else int(val or 0)
+
+        rem = target_sec
+        used_map: Dict[int, int] = {}
+        total_red = 0
+
+        # 1. استهلاك البطاقات من الأكبر للأصغر (المتخصصة أولاً ثم العامة)
+        for item_id, item_sec in ordered_items:
+            if rem <= 0:
+                break
+            avail = avail_map.get(item_id, 0) - used_map.get(item_id, 0)
+            if avail <= 0:
+                continue
+            needed = int(rem // item_sec)
+            if needed <= 0:
+                continue
+            use_cnt = min(avail, needed)
+            used_map[item_id] = used_map.get(item_id, 0) + use_cnt
+            red = use_cnt * item_sec
+            rem -= red
+            total_red += red
+
+        # 2. إغلاق الكسر المتبقي بأصغر بطاقة متوفرة (المتخصصة الأصغر أولاً ثم العامة الأصغر)
+        if rem > 0:
+            tail_pool = list(reversed(specialized)) + list(reversed(GENERAL_SPEEDUP_ITEMS))
+            closed = False
+            for item_id, item_sec in tail_pool:
+                avail = avail_map.get(item_id, 0) - used_map.get(item_id, 0)
+                if avail > 0 and item_sec >= rem:
+                    used_map[item_id] = used_map.get(item_id, 0) + 1
+                    total_red += item_sec
+                    rem = 0.0
+                    closed = True
+                    break
+            if not closed:
+                return None
+
+        items_list = [{"id": iid, "count": cnt} for iid, cnt in used_map.items() if cnt > 0]
+        return (items_list, total_red) if items_list and total_red >= target_sec else None
+
+    def _can_clear_internal_activity(self, bid: str, target_lv: int) -> bool:
+        """التحقق المسبق (0-Network) من إمكانية ترقية المبنى وتفريغ نشاطه الداخلي بالكامل دون هدر"""
+        afford_ok, _ = self._can_afford_upgrade_preflight(bid, target_lv)
+        if not afford_ok:
+            return False
+        qtype, rem = self._get_internal_activity_remain(bid)
+        if not qtype or rem <= 0:
+            return True
+        if rem <= 5.0:
+            return True
+        if rem > MAX_INTERNAL_ACTIVITY_SPEEDUP_SECONDS:
+            return False
+        return self._plan_internal_speedup_items(qtype, rem) is not None
+
+    async def clear_building_internal_activity(self, bid: str, target_lv: int) -> Tuple[bool, str]:
+        """
+        تفريغ النشاط الداخلي لمبنى مطلوب لترقية القلعة قبل إرسال 1001/3:
+        1. التحقق المسبق من توفر أوسمة/أدوات وموارد الترقية قبل استهلاك أي بطاقة.
+        2. استلام الجنود الجاهزين في الثكنة (1005/5) إن وُجدوا في armyCtrl.trainArmy.
+        3. انتظار الاكتمال الطبيعي إذا كان المتبقي <= 5 ثوانٍ، أو تسريع النشاط دفعة واحدة (1003/2 mode "2") إن كان <= 14 يوماً وتكفي الحقيبة لإنهائه 100%.
+        """
+        bid_str = str(bid)
+        b_name = BUILDING_INFO.get(bid_str, {}).get("name", f"مبنى #{bid_str}")
+
+        # 1. بوابة التحقق المسبق قبل حرق أي بطاقة تسريع
+        afford_ok, afford_reason = self._can_afford_upgrade_preflight(bid_str, target_lv)
+        if not afford_ok:
+            msg = f"تخطي تفريغ نشاط {b_name}: {afford_reason}"
+            self.log(f"⚠️ [Building] {msg}")
+            return False, msg
+
+        # 2. استلام الجنود/الفخاخ الجاهزة للاستلام في الثكنة (تجنباً لرفض 1005 بسبب حالة harvesting)
+        if bid_str in ("116", "117", "118", "119", "120"):
+            army_ctrl = self.get_ctrl("armyCtrl")
+            train_map = army_ctrl.get("trainArmy") if isinstance(army_ctrl, dict) else None
+            if isinstance(train_map, dict) and train_map.get(bid_str):
+                self.log(f"🎖️ [Building] استلام جنود جاهزين من {b_name} قبل الترقية (1005/5)...")
+                await self.safe_query("1005", "5", {"bid": bid_str}, min_delay=0.4, max_delay=0.8)
+
+        # 3. معالجة النشاط الداخلي الجاري (تدريب/فخاخ/أبحاث/علاج/حداد)
+        qtype, rem = self._get_internal_activity_remain(bid_str)
+        if not qtype or rem <= 0:
+            return True, ""
+
+        # إذا تبقى <= 5 ثوانٍ فقط ننتظر الاكتمال الطبيعي بدون استهلاك أي بطاقة
+        if rem <= 5.0:
+            await asyncio.sleep(rem + 1.0)
+            qctrl = self.get_ctrl("queueCtrl")
+            if isinstance(qctrl, dict):
+                qctrl.pop(str(qtype), None)
+            return True, ""
+
+        if rem > MAX_INTERNAL_ACTIVITY_SPEEDUP_SECONDS:
+            msg = f"تخطي تسريع نشاط {b_name} ({format_duration(rem)}) لتجاوزه الحد الأقصى (14 يوماً)"
+            self.log(f"⏭️ [Building] {msg}")
+            return False, msg
+
+        plan = self._plan_internal_speedup_items(qtype, rem)
+        if not plan:
+            msg = f"بطاقات التسريع غير كافية لإتمام نشاط {b_name} ({format_duration(rem)}) بالكامل"
+            self.log(f"⚠️ [Building] {msg}")
+            return False, msg
+
+        items_to_use, total_red = plan
+        self.log(f"⚡ [Building] تسريع النشاط الداخلي لـ {b_name} (طابور {qtype} | المتبقي: {format_duration(rem)} | {len(items_to_use)} أنواع أدوات)...")
+        resp = await self.safe_query("1003", "2", {
+            "qtype": str(qtype),
+            "mode": "2",
+            "items": items_to_use,
+            "decreaseTime": "0",
+        }, min_delay=0.5, max_delay=0.9)
+
+        err = str(resp.get("err", "-1")) if isinstance(resp, dict) else "-1"
+        if err in ("0", "1010"):
+            qctrl = self.get_ctrl("queueCtrl")
+            if isinstance(qctrl, dict):
+                qctrl.pop(str(qtype), None)
+            self.log(f"✅ [Building] تم إنهاء النشاط الداخلي لـ {b_name} بنجاح (تقليص: {format_duration(total_red)}) — المبنى جاهز للترقية!")
+            # فاصل انتظار لوصول إشعارات NOTIFY_BACKPACK و NOTIFY_QUEUE قبل بدء الترقية وتسريع البناء
+            await asyncio.sleep(random.uniform(0.8, 1.2))
+            return True, f"⚡ إنهاء نشاط {b_name}"
+
+        msg = f"رفض السيرفر تسريع النشاط الداخلي لـ {b_name} (كود: {err})"
+        self.log(f"⚠️ [Building] {msg}")
+        return False, msg
 
     def _is_vip_active(self) -> Tuple[bool, int]:
         """
@@ -999,7 +1211,12 @@ class BuildingTask(BaseTask):
 
     # ── شجرة المتطلبات العودية ومحرك الأوراق الجاهزة (Recursive Dependency Engine - R1) ──
 
-    def find_ready_prerequisites(self, target_bid: str, target_blv: int) -> List[Dict[str, Any]]:
+    def find_ready_prerequisites(
+        self,
+        target_bid: str,
+        target_blv: int,
+        allow_internal_speedup: bool = False,
+    ) -> List[Dict[str, Any]]:
         """
         تتبع شجرة المتطلبات تكرارياً من الأسفل إلى الأعلى (Bottom-Up Post-Order Traversal)
         لاستخراج المباني الجاهزة فوراً للترقية (الأوراق Ready Leaves)، لدعم إشغال كلا الطابورين بالتوازي (R1).
@@ -1050,7 +1267,7 @@ class BuildingTask(BaseTask):
 
             # 3. فحص انشغال المبنى بنشاط داخلي (أبحاث، تدريب، علاج، تصنيع) لمنع رفض السيرفر 1005
             is_busy, _ = self.is_building_busy_with_activity(bid_str)
-            if is_busy:
+            if is_busy and not (allow_internal_speedup and self._can_clear_internal_activity(bid_str, curr_max_lv + 1)):
                 return
 
             # 4. فحص متطلبات المستوى التالي (curr_max_lv + 1)
@@ -1820,7 +2037,7 @@ class BuildingTask(BaseTask):
         max_target_castle_lv = int(cfg.get("max_castle_level", 130) or 130)
 
         self.speedup_count = 0
-        self.max_speedups_per_run = 10
+        self.max_speedups_per_run = 7
         speedup_exhausted = False
         actions_taken: List[str] = []
 
@@ -1897,7 +2114,11 @@ class BuildingTask(BaseTask):
                     break
 
                 target_clv = min(curr_clv + 1, max_target_castle_lv)
-                candidates = self.find_ready_prerequisites("101", target_clv)
+                candidates = self.find_ready_prerequisites(
+                    "101",
+                    target_clv,
+                    allow_internal_speedup=(do_speedup and not check_only),
+                )
 
                 if not candidates:
                     # فحص هل القلعة نفسها جاهزة للترقية
@@ -1928,6 +2149,15 @@ class BuildingTask(BaseTask):
                         free_slots -= 1
                         upgraded_in_pass += 1
                         continue
+
+                    # تفريغ النشاط الداخلي للمبنى (تدريب/أبحاث/فخاخ/علاج/حداد) قبل الترقية عند تفعيل التسريع
+                    if do_speedup and not check_only and cand.get("action") == "upgrade":
+                        ok_clr, clr_msg = await self.clear_building_internal_activity(cand_bid, int(cand["target_lv"]))
+                        if not ok_clr:
+                            actions_taken.append(clr_msg)
+                            continue
+                        if clr_msg:
+                            actions_taken.append(clr_msg)
 
                     # تنفيذ الترقية
                     ok_up, up_msg, allocated_qtype = await self.execute_building_action(cand)

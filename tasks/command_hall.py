@@ -287,14 +287,12 @@ class CommandHallTask(BaseTask):
             self.log(f"🛡️ [قاعة القيادة] تخطي الدورة بأمان: {reason}")
             return TaskResult.skip(reason)
 
-        # 2. استعلام بيانات قاعة القيادة عبر الذاكرة الحية (0-Network)
+        # 2. استعلام بيانات قاعة القيادة عبر الذاكرة الحية (0-Network) بدون إعادة محاولة مكررة عند الفشل
         tasks_data = await self.get_command_hall_tasks(force_sync=False)
         if not tasks_data.get("success"):
-            self.log("📡 [قاعة القيادة] تحديث احتياطي لبيانات قاعة القيادة من السيرفر...")
-            tasks_data = await self.get_command_hall_tasks(force_sync=True)
-
-        if not tasks_data.get("success"):
-            return TaskResult.skip("تعذر الحصول على بيانات قاعة القيادة من الذاكرة الحية أو السيرفر.")
+            skip_msg = tasks_data.get("error") or tasks_data.get("message") or "تعذر الحصول على بيانات قاعة القيادة من الذاكرة الحية أو السيرفر."
+            self.log(f"🛡️ [قاعة القيادة] تخطي الدورة بأمان: {skip_msg}")
+            return TaskResult.skip(skip_msg)
 
         summary = tasks_data.get("summary", {})
         hall_lv = summary.get("command_lv", 1)

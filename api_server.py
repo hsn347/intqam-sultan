@@ -1320,6 +1320,11 @@ def _hydrate_castle_runtime_state(castle_obj: Dict[str, Any], bot: Optional[Any]
         castle_obj["status_message"] = live.get("status_message", castle_obj.get("status_message"))
         castle_obj["conn_message"] = castle_obj["status_message"]
         castle_obj["next_run_time"] = live.get("next_run_time", castle_obj.get("next_run_time"))
+        if live.get("castle_skin") is not None:
+            raw_info = castle_obj.get("castle_info")
+            info_copy = dict(raw_info) if isinstance(raw_info, dict) else {}
+            info_copy["castle_skin"] = live["castle_skin"]
+            castle_obj["castle_info"] = info_copy
     else:
         raw_state = str(castle_obj.get("state") or "").strip().lower()
         if castle_obj.get("conn_state") == "error" or raw_state == "error":

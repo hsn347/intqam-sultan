@@ -263,18 +263,25 @@ NPC_COMBAT_FC_BY_LEVEL: Dict[int, int] = {
 }
 
 # القوة القتالية الأساسية للجندي الواحد (armyinfo.lua -> power) حسب المستوى T1..T14
+# (مع مراعاة ترقية النجوم في _get_soldier_combat_power: T11 نجمي 17..70 = 12.0 | T12 نجمي 54..70 = 15.0)
 SOLDIER_POWER_BY_TIER: Dict[int, float] = {
     1: 1.0, 2: 1.4, 3: 1.9, 4: 2.5, 5: 3.2,
     6: 4.0, 7: 4.9, 8: 5.9, 9: 7.0, 10: 8.2,
-    11: 10.5, 12: 12.0, 13: 13.5, 14: 15.0,
+    11: 10.5, 12: 13.5, 13: 24.0, 14: 30.0,
 }
 
-# قوة الوحدات الخاصة 8xx (801..805 / 811..815 / 821..825) من armyinfo.lua
+# قوة الوحدات الخاصة 8xx (801..805 / 811..815 / 821..825) من armyinfo.lua (barrackID=120)
 SPECIAL_8XX_POWER_BY_SUB: Dict[int, float] = {
     1: 1.0, 2: 2.5, 3: 4.0, 4: 5.5, 5: 7.5,
 }
 
-DEFAULT_COMBAT_MIN_WIN_RATIO: float = 1.5
+# قوة جنود قصر النخبة 9xx (906..910) من armyinfo.lua (barrackID=302)
+ELITE_9XX_POWER_BY_ID: Dict[int, float] = {
+    906: 5.0, 907: 6.2, 908: 7.8, 909: 9.7, 910: 12.0,
+}
+
+DEFAULT_COMBAT_MIN_WIN_RATIO: float = 1.0
+DEFAULT_COMBAT_MAX_WIN_RATIO: float = 2.0
 
 # ── انتظارات الأمان الإضافية لمدير المسيرات ومهامه الفرعية (حماية من الحظر) ──
 # فاصل أمان إضافي عشوائي بعد كل طلب شبكي (ثانية) — فوق التأخير البشري السابق للطلب
@@ -1416,9 +1423,63 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
             "attempts_used": total_attempts,
         }
     
+    @staticmethod
+    def get_nebula_tower_max_monster_level(tower_lv: int) -> int:
+        """
+        أقصى مستوى وحش سحابي (41..50) يفتحه برج السحاب في المملكة (0-Network).
+        مطابق 100% لجدول config_server/nebula_area_tower.lua و nebulaTowerLvDesRead.getMonsterMaxLv():
+          - towerLV <= 0  -> 0 (مغلق)
+          - towerLV 1..4  -> 43
+          - towerLV 5     -> 44
+          - towerLV 6..8  -> 45
+          - towerLV 9..12 -> 46
+          - towerLV 13..16 -> 47
+          - towerLV 17..20 -> 48
+          - towerLV 21..24 -> 49
+          - towerLV >= 25 -> 50
+        """
+        lv = int(tower_lv or 0)
+        if lv <= 0:
+            return 0
+        if lv <= 4:
+            return 43
+        if lv == 5:
+            return 44
+        if lv <= 8:
+            return 45
+        if lv <= 12:
+            return 46
+        if lv <= 16:
+            return 47
+        if lv <= 20:
+            return 48
+        if lv <= 24:
+            return 49
+        return 50
+
+    def get_nebula_tower_level(self) -> int:
+        """قراءة مستوى برج السحاب في المملكة من الذاكرة الحية (nebulaTowerCtrl.level) بـ 0-Network."""
+        nt = self.get_ctrl("nebulaTowerCtrl")
+        if not isinstance(nt, dict):
+            return 0
+        return max(0, self._safe_int(nt.get("level"), 0))
+
+    def get_lord_source_kingdom_id(self) -> int:
+        """
+        قراءة معرف المملكة الأصلية للأمير (lordInfoCtrl.base.sourceKid) بـ 0-Network.
+        0 = القلعة داخل مملكتها الأصلية | > 0 = القلعة في مملكة أخرى أثناء حرب الممالك (يمنع وحوش السحاب).
+        """
+        lord = self.get_ctrl("lordInfoCtrl")
+        if not isinstance(lord, dict):
+            return 0
+        base = lord.get("base")
+        if not isinstance(base, dict):
+            return 0
+        return max(0, self._safe_int(base.get("sourceKid"), 0))
+
     def get_max_can_kill_monster_level(self) -> int:
         """
-        أقصى مستوى وحش مسموح للقلعة بمهاجمته حالياً (0-Network).
+        أقصى مستوى وحش عادي (1..40) مسموح للقلعة بمهاجمته حالياً (0-Network).
         مطابقة حرفية لدالة kingdomMapCell:getMaxCanKillLevel() في سورس اللعبة (السطر 932).
         """
         km = self.get_ctrl("kingdomMapCtrl")
@@ -1426,12 +1487,74 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
             return 40
         max_npc_lv = self._safe_int(km.get("maxNpcLevel"), 0)
         max_map_npc_lv = self._safe_int(km.get("maxMapNpcLevel"), 40)
-        if max_npc_lv <= 0:
+        if "maxNpcLevel" not in km:
             return max_map_npc_lv if max_map_npc_lv > 0 else 40
+        if max_npc_lv <= 0:
+            return 1
         ret = min(max_npc_lv + 1, 40)
         if max_map_npc_lv > 0 and ret > max_map_npc_lv:
             ret = max_map_npc_lv
         return max(1, ret)
+
+    def get_unified_monster_unlock_info(self, allow_nebula: bool = True) -> Dict[str, Any]:
+        """
+        حساب حالة الفتح الرسمية للوحوش على السلم الموحّد 1..50 (0-Network) مطابقاً لسورس اللعبة:
+          - 1..40: الوحوش العادية (kingdomMapCell:getMaxCanKillLevel)
+          - 41..50: وحوش السحاب (autokillSetViewPanel.lua:194, worldMapMonsterSearch.lua:1479,1605, worldMapMonsterInfoPanel.lua:737):
+              * يشترط: allow_nebula=True و nebulaTowerCtrl.level >= 1 و sourceKid == 0 و maxNpcLevel >= 40
+              * السقف الفعلي للسحاب: min(maxNpcLevel + 1, towerMaxLv, 50)
+          - عند وجود أي مانع للسحاب ينخفض max_allowed_level تلقائياً إلى normal_max_level (1..40).
+        """
+        city = self.get_ctrl("cityCtrl")
+        castle_lv = self._safe_int(getattr(self, "castle_level", 0), 0)
+        # gFunBuildKey.SEARCH_MONSTER = 1008 -> unlockLevel = 2 (new_function_config.lua:146)
+        castle_unlocked = True if (not isinstance(city, dict) or not city) else (castle_lv >= 2)
+
+        km = self.get_ctrl("kingdomMapCtrl")
+        has_km_npc = isinstance(km, dict) and ("maxNpcLevel" in km)
+        max_npc_lv = self._safe_int(km.get("maxNpcLevel"), 0) if isinstance(km, dict) else 0
+        max_map_npc_lv = self._safe_int(km.get("maxMapNpcLevel"), 40) if isinstance(km, dict) else 40
+        normal_max_lv = self.get_max_can_kill_monster_level()
+
+        tower_lv = self.get_nebula_tower_level()
+        tower_max_lv = self.get_nebula_tower_max_monster_level(tower_lv)
+        source_kid = self.get_lord_source_kingdom_id()
+
+        nebula_unlocked = False
+        nebula_block_reason = ""
+        if not castle_unlocked:
+            nebula_block_reason = f"ميزة البحث عن الوحوش غير مفتوحة لمستوى القلعة ({castle_lv} < 2)."
+        elif not allow_nebula:
+            nebula_block_reason = "الوضع مقتصر على الوحوش العادية (1..40)."
+        elif source_kid > 0:
+            nebula_block_reason = "القلعة خارج المملكة الأصلية أثناء حرب الممالك (sourceKid > 0)."
+        elif tower_lv < 1 or tower_max_lv < 41:
+            nebula_block_reason = f"برج السحاب غير مفتوح في المملكة (المستوى الحالي: {tower_lv})."
+        elif not has_km_npc or max_npc_lv < 40:
+            nebula_block_reason = f"لم تهزم القلعة الوحش العادي مستوى 40 بعد (أعلى وحش مهزوم: {max_npc_lv})."
+        else:
+            nebula_unlocked = True
+
+        if not castle_unlocked:
+            max_allowed_lv = 0
+        elif nebula_unlocked:
+            max_allowed_lv = max(41, min(max_npc_lv + 1, tower_max_lv, 50))
+        else:
+            max_allowed_lv = normal_max_lv
+
+        return {
+            "castle_unlocked": castle_unlocked,
+            "castle_level": castle_lv,
+            "normal_max_level": normal_max_lv,
+            "nebula_unlocked": nebula_unlocked,
+            "max_allowed_level": max_allowed_lv,
+            "max_npc_level": max_npc_lv,
+            "max_map_npc_level": max_map_npc_lv,
+            "tower_level": tower_lv,
+            "tower_max_level": tower_max_lv,
+            "source_kid": source_kid,
+            "nebula_block_reason": nebula_block_reason,
+        }
 
     async def search_best_monster(
         self,
@@ -1483,12 +1606,36 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
 
         m_mode, exclude_type, ar_label = type_aliases[raw_type]
         if m_mode == "nebula":
-            # وحوش معركة السحاب مستوياتها الرسمية 41..50 فقط (nebula_area_tower.lua: npcId 3041..3050)
-            max_can_kill = 50
-            req_level = max(41, min(50, self._safe_int(level, 41)))
-            start_level = req_level
-            min_lv = max(41, min(start_level, self._safe_int(min_level, 41)))
+            # التحقق الرسمي من فتح وحوش السحاب (41..50)؛ وعند وجود أي مانع ينتقل تلقائياً للسلم الموحّد العادي (1..40)
+            unlock_info = self.get_unified_monster_unlock_info(allow_nebula=True)
+            if respect_unlock_cap and not unlock_info["castle_unlocked"]:
+                return {
+                    "success": False,
+                    "code": "CASTLE_LEVEL_LOCKED",
+                    "message": f"ميزة البحث عن الوحوش غير مفتوحة لمستوى القلعة ({unlock_info['castle_level']} < 2).",
+                    "target": None,
+                    "monster": None,
+                    "attempts_used": 0,
+                }
+            max_can_kill = unlock_info["max_allowed_level"] if respect_unlock_cap else 50
+            req_level = max(1, min(50, self._safe_int(level, max_can_kill)))
+            start_level = min(req_level, max_can_kill) if respect_unlock_cap else req_level
+            if start_level <= 40:
+                m_mode, exclude_type, ar_label = "normal", "monster", "الوحوش العادية"
+                min_lv = max(1, min(start_level, self._safe_int(min_level, 1)))
+            else:
+                min_lv = max(41, min(start_level, self._safe_int(min_level, 41)))
         else:
+            unlock_info = self.get_unified_monster_unlock_info(allow_nebula=False)
+            if respect_unlock_cap and not unlock_info["castle_unlocked"]:
+                return {
+                    "success": False,
+                    "code": "CASTLE_LEVEL_LOCKED",
+                    "message": f"ميزة البحث عن الوحوش غير مفتوحة لمستوى القلعة ({unlock_info['castle_level']} < 2).",
+                    "target": None,
+                    "monster": None,
+                    "attempts_used": 0,
+                }
             max_can_kill = self.get_max_can_kill_monster_level()
             req_level = max(1, min(40, self._safe_int(level, 10)))
             start_level = min(req_level, max_can_kill) if respect_unlock_cap else req_level
@@ -1511,7 +1658,7 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
             return False
 
         cx, cy, kid = self._get_castle_coords_and_kingdom()
-        cap_txt = f" (المتاح للقتل حتى: {max_can_kill})" if m_mode == "normal" else ""
+        cap_txt = f" (المتاح للقتل حتى: {max_can_kill})"
         self.log(
             f"📍 [بحث {ar_label}] موقع القلعة الفعلي: ({cx}, {cy}) | المملكة: {kid} | "
             f"المستوى المطلوب: {req_level}{cap_txt}"
@@ -1888,6 +2035,10 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                             occupied = True
                             break
 
+                if not verified:
+                    self.log(f"⚠️ [بحث الأطلال] فشل التحقق من الأطلال ({tx}, {ty}) عبر 1006/15 — تخطيه منعاً لرفض 8002.")
+                    continue
+
                 if occupied:
                     self.log(f"🚫 [بحث الأطلال] الأطلال ({tx}, {ty}) مشغول بأمير آخر — الانتقال للأقرب التالي.")
                     continue
@@ -2228,13 +2379,34 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
 
     @staticmethod
     def _get_soldier_combat_power(army_id: int, level: int = 1) -> float:
-        """حساب القوة القتالية الأساسية للجندي الواحد وفق armyinfo.lua."""
-        if 800 <= army_id < 900:
-            sub = army_id % 10
+        """
+        حساب القوة القتالية الأساسية للجندي الواحد مطابقةً 100% لـ config_server/armyinfo.lua:
+          - قصر النخبة 9xx (barrackID=302): 906..910 -> 5.0..12.0
+          - الوحدات الخاصة 8xx (barrackID=120): 801..825 -> 1.0..7.5
+          - الثكنات الرئيسية (116..119): T1..T14 مع ترقية النجوم (starlv = army_id // 10^8):
+              * T11 نجمي (starlv >= 17) -> 12.0
+              * T12 نجمي (starlv >= 54) -> 15.0
+              * T13 -> 24.0 | T14 -> 30.0
+        """
+        aid = int(army_id)
+        base_id = aid % 1000
+        if 900 <= base_id < 1000:
+            if base_id in ELITE_9XX_POWER_BY_ID:
+                return ELITE_9XX_POWER_BY_ID[base_id]
+            return SOLDIER_POWER_BY_TIER.get(max(1, min(14, base_id % 100)), 1.0)
+        if 800 <= base_id < 900:
+            sub = base_id % 10
             return SPECIAL_8XX_POWER_BY_SUB.get(sub, 1.0)
+
         tier = max(1, min(14, int(level or 1)))
-        if tier <= 1 and 400 <= army_id < 800:
-            tier = max(1, min(14, army_id % 100))
+        if tier <= 1 and 400 <= base_id < 800:
+            tier = max(1, min(14, base_id % 100))
+
+        star_lv = (aid // 100_000_000) if aid >= 100_000_000 else 0
+        if tier == 11 and star_lv >= 17:
+            return 12.0
+        if tier == 12 and star_lv >= 54:
+            return 15.0
         return SOLDIER_POWER_BY_TIER.get(tier, 1.0)
 
     @staticmethod
@@ -2255,10 +2427,14 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         min_win_ratio: float,
         max_unlocked_level: Optional[int] = None,
     ) -> int:
-        """حساب أعلى مستوى وحش تستطيع القلعة قتله بشكل مؤكد بالقوة المتاحة حالياً."""
+        """حساب أعلى مستوى وحش تستطيع القلعة قتله بشكل مؤكد بالقوة المتاحة حالياً (يدعم السلم الموحّد 1..50)."""
         t = (target_type or "monster").strip().lower()
-        if t in ("nebula", "nebula_monster", "cloud"):
-            lv_range = range(41, 51)
+        if t in ("unified", "unified_monster"):
+            upper = min(50, int(max_unlocked_level)) if max_unlocked_level else 50
+            lv_range = range(1, max(1, upper) + 1)
+        elif t in ("nebula", "nebula_monster", "cloud"):
+            upper = min(50, int(max_unlocked_level)) if max_unlocked_level else 50
+            lv_range = range(1, max(1, upper) + 1)
         else:
             upper = min(40, int(max_unlocked_level)) if max_unlocked_level else 40
             lv_range = range(1, max(1, upper) + 1)
@@ -2279,7 +2455,7 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         combat_buff_factor: float = 1.0,
         custom_fc: Optional[int] = None,
         exclude_defend_heroes: bool = False,
-        max_win_ratio: Optional[float] = 3.0,
+        max_win_ratio: Optional[float] = DEFAULT_COMBAT_MAX_WIN_RATIO,
     ) -> Dict[str, Any]:
         """
         تشكيل الفيلق القتالي المناسب (أبطال + جنود) لقتل هدف محدد بشكل مؤكد (0-Network).
@@ -2288,8 +2464,9 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         المعاملات:
           - target_type: 'monster' (1..40)، 'nebula_monster' (41..50)، أو 'boss' (مع custom_fc).
           - level: مستوى الوحش المستهدف.
-          - strategy: 'max_power' (ملء السعة لتقليل الجرحى)، 'exact_threshold' (اقتصادي)، 'strict_overkill' (> 2.0x).
-          - min_win_ratio: عتبة الفوز المؤكد الافتراضية 1.5 (تتوافق مع المؤشر الأخضر في اللعبة).
+          - strategy: 'max_power' (ملء السعة حتى max_win_ratio)، 'exact_threshold' (اقتصادي)، 'strict_overkill' (> 2.0x).
+          - min_win_ratio: الحد الأدنى لنسبة القوة الافتراضية 1.0× (القبول من 1.0× فأعلى دون النزول لمستوى أضعف).
+          - max_win_ratio: السقف الأعلى للتعبئة الافتراضي 2.0× من قوة الوحش (None للتعبئة حتى كامل سعة الفيلق).
           - combat_buff_factor: معامل بوف القلعة القتالي (افتراضي 1.0 = مطابق تماماً لمؤشر اللعبة الخام).
         """
         t_norm = (target_type or "monster").strip().lower()
@@ -2297,7 +2474,7 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         req_ratio = 2.01 if strategy == "strict_overkill" else max(0.1, float(min_win_ratio))
         buff_mul = max(0.1, float(combat_buff_factor))
 
-        # 1) التحقق من فتح مستوى الوحش العادي في القلعة
+        # 1) التحقق من فتح مستوى الوحش في القلعة (العادي 1..40 أو السلم الموحّد/السحاب 1..50)
         max_unlocked: Optional[int] = None
         if t_norm in ("monster", "normal", "normal_monster"):
             if hasattr(self, "get_max_can_kill_monster_level"):
@@ -2305,16 +2482,23 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                     max_unlocked = int(self.get_max_can_kill_monster_level())
                 except Exception:
                     max_unlocked = None
-            if max_unlocked is not None and req_level > max_unlocked:
-                return {
-                    "ok": False,
-                    "can_kill": False,
-                    "error_code": "TARGET_LEVEL_LOCKED",
-                    "reason": f"مستوى الوحش المطلوب ({req_level}) غير مفتوح بعد؛ أعلى مستوى مفتوح هو {max_unlocked}.",
-                    "requested_level": req_level,
-                    "max_unlocked_level": max_unlocked,
-                    "recommended_max_level": max_unlocked,
-                }
+        elif t_norm in ("nebula", "nebula_monster", "cloud", "unified", "unified_monster"):
+            if hasattr(self, "get_unified_monster_unlock_info"):
+                try:
+                    max_unlocked = int(self.get_unified_monster_unlock_info(allow_nebula=True)["max_allowed_level"])
+                except Exception:
+                    max_unlocked = None
+
+        if max_unlocked is not None and req_level > max_unlocked:
+            return {
+                "ok": False,
+                "can_kill": False,
+                "error_code": "TARGET_LEVEL_LOCKED",
+                "reason": f"مستوى الوحش المطلوب ({req_level}) غير مفتوح بعد؛ أعلى مستوى مفتوح هو {max_unlocked}.",
+                "requested_level": req_level,
+                "max_unlocked_level": max_unlocked,
+                "recommended_max_level": max_unlocked,
+            }
 
         # 2) استخراج القوة الرسمية للهدف (npc.fc)
         npc_fc = self.get_target_combat_fc(t_norm, req_level, custom_fc=custom_fc)
@@ -2502,7 +2686,14 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                 "recommended_max_level": rec_max_lv,
             }
 
-        tier_label = "overkill" if win_ratio > 2.0 else "safe"
+        if win_ratio > 2.0:
+            tier_label = "overkill"
+        elif win_ratio >= 1.5:
+            tier_label = "safe"
+        elif win_ratio >= 0.9:
+            tier_label = "equal"
+        else:
+            tier_label = "risky"
         return {
             "ok": True,
             "can_kill": True,
@@ -2937,6 +3128,9 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
             return True, ""
 
         if priority_key == "hunt_monsters":
+            unlock_info = self.get_unified_monster_unlock_info(allow_nebula=False)
+            if not unlock_info["castle_unlocked"]:
+                return False, f"ميزة البحث عن الوحوش غير مفتوحة بعد لمستوى القلعة الحالي ({unlock_info['castle_level']} < 2)."
             return True, ""
 
         if priority_key == "gather_resources":
@@ -3184,11 +3378,9 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                 sub_cfg["monster_type"] = "normal"
                 sub_cfg.setdefault("auto_downgrade", True)
             elif p_key == "hunt_monsters":
-                # المود العادي يدعم الوحوش العادية أو السحابية + التشكيلة المختارة + ضبط تلقائي للمستوى
+                # المود العادي يدعم الوحوش العادية أو السحابية بالتشكيل التلقائي الذكي + ضبط تلقائي للمستوى
                 sub_cfg.setdefault("monster_type", "normal")
                 sub_cfg.setdefault("auto_downgrade", True)
-                if not sub_cfg.get("formation_id") and mgr_cfg.get("formation_id"):
-                    sub_cfg["formation_id"] = self._safe_int(mgr_cfg.get("formation_id"), 0)
 
             if step["inherits_time_budget"]:
                 sub_cfg["max_duration_sec"] = max(0.0, remaining_sec)

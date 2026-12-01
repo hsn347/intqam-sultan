@@ -58,6 +58,7 @@ export interface CastleInfo {
   coordinates: { x: number; y: number }
   avatar?: string
   image_id?: number
+  castle_skin?: number | null
 }
 
 export interface Resources {
@@ -156,7 +157,6 @@ export interface TreasureEscortConfig extends BaseTaskConfig {
 
 export interface MarchManagerConfig extends BaseTaskConfig {
   max_duration_minutes?: number
-  formation_id?: number
   gather_speed_buff: { enabled: boolean }
   treasure_escort: { enabled: boolean }
   daily_hunt: { enabled: boolean }
@@ -308,7 +308,6 @@ export const DEFAULT_CASTLE_CONFIG: CastleConfig = {
   march_manager: {
     enabled: false,
     max_duration_minutes: 20,
-    formation_id: 1,
     gather_speed_buff: { enabled: false },
     treasure_escort: { enabled: false },
     daily_hunt: { enabled: false },

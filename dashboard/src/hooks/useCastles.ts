@@ -29,12 +29,11 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
     const rawHm = (fmm?.hunt_monsters as Record<string, unknown>) || {}
     const rawGr = (fmm?.gather_resources as Record<string, unknown>) || {}
 
-    const formationId = Number(fmm?.formation_id ?? rawExp.formation ?? 1) || 1
+    const ruinsFormation = Number(rawExp.formation ?? fmm?.formation_id ?? 1) || 1
 
     return {
       enabled: Boolean(fmm?.enabled ?? false),
       max_duration_minutes: Number(fmm?.max_duration_minutes) || 20,
-      formation_id: formationId,
       gather_speed_buff: { enabled: Boolean(rawGsb.enabled ?? false) },
       treasure_escort: { enabled: Boolean(rawTe.enabled ?? false) },
       daily_hunt: { enabled: Boolean(rawDh.enabled ?? false) },
@@ -42,7 +41,7 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
       explore_ruins: {
         enabled: Boolean(rawExp.enabled ?? false),
         explore_time: cleanTime,
-        formation: Number(rawExp.formation ?? formationId) || 1,
+        formation: ruinsFormation,
       },
       resource_help: {
         enabled: Boolean(rawRh.enabled ?? false),

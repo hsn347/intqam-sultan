@@ -905,6 +905,40 @@ html.light .castle-beacon-dot {
   border-color: #ffffff !important;
 }
 
+.castle-skin-img {
+  will-change: filter;
+}
+.castle-skin-shadow-idle {
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.5)) drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+}
+.castle-skin-shadow-running {
+  filter: drop-shadow(0 5px 14px rgba(16, 185, 129, 0.36)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+.castle-skin-shadow-waiting {
+  filter: drop-shadow(0 5px 14px rgba(56, 189, 248, 0.34)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+.castle-skin-shadow-deploying {
+  filter: drop-shadow(0 5px 14px rgba(245, 158, 11, 0.38)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+.castle-skin-shadow-error {
+  filter: drop-shadow(0 5px 14px rgba(244, 63, 94, 0.38)) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.45));
+}
+html.light .castle-skin-shadow-idle {
+  filter: drop-shadow(0 6px 11px rgba(15, 23, 42, 0.3)) drop-shadow(0 2px 4px rgba(15, 23, 42, 0.16));
+}
+html.light .castle-skin-shadow-running {
+  filter: drop-shadow(0 5px 12px rgba(16, 185, 129, 0.38)) drop-shadow(0 3px 6px rgba(15, 23, 42, 0.2));
+}
+html.light .castle-skin-shadow-waiting {
+  filter: drop-shadow(0 5px 12px rgba(2, 132, 199, 0.34)) drop-shadow(0 3px 6px rgba(15, 23, 42, 0.2));
+}
+html.light .castle-skin-shadow-deploying {
+  filter: drop-shadow(0 5px 12px rgba(217, 119, 6, 0.38)) drop-shadow(0 3px 6px rgba(15, 23, 42, 0.2));
+}
+html.light .castle-skin-shadow-error {
+  filter: drop-shadow(0 5px 12px rgba(225, 29, 72, 0.38)) drop-shadow(0 3px 6px rgba(15, 23, 42, 0.2));
+}
+
 /* ── 5. Castle Titles & Badges ─────────────────────────────── */
 html.light .castle-lord-name {
   color: #0f172a !important;

@@ -166,6 +166,11 @@ class ExploreRuinsTask(MarchManagerTask):
         if not self.is_active:
             return False, "مهمة استكشاف الأطلال معطلة في الإعدادات."
 
+        # 0) التحقق من وجود القلعة داخل مملكتها الأصلية (0-Network — منعاً لرفض 8002 في خرائط الحرب)
+        in_cross_war, war_reason = self.is_in_cross_war()
+        if in_cross_war:
+            return False, f"تخطي استكشاف الأطلال: {war_reason}"
+
         # 1) الفحص الحصري عبر الدالة الجاهزة في MarchManagerTask
         if self.has_relics_explore_march():
             return False, "يوجد بالفعل فيلق استكشاف أطلال نشط حالياً — لا يمكن إرسال فيلق آخر."

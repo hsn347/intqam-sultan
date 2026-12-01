@@ -4940,11 +4940,42 @@ class BaseTask(ABC):
             init_data["commandHallCtrl"] = chosen
         return chosen
 
+    def is_in_cross_war(self) -> Tuple[bool, str]:
+        """
+        فحص وجود القلعة خارج مملكتها الأصلية (حرب ممالك أو خريطة ساحة معركة خاصة) من الذاكرة الحية (0-Network).
+        مطابق حرفياً لسورس اللعبة:
+          - lordInfoCtrl.lua:1239 (isInSelfKid -> sourceKid == 0)
+          - conquestWarCtrl.lua:174 (isPlayerConquestWarMigration -> sourceKid > 0)
+          - mapDef.lua:767,806 & worldMapWarDef.lua:78 (mapId > 9995 أو kingdomMapClass != 1)
+        """
+        lord = self.get_ctrl("lordInfoCtrl")
+        base = lord.get("base", {}) if isinstance(lord, dict) else {}
+        source_kid = self._safe_int(base.get("sourceKid"), 0)
+        if source_kid > 0:
+            return True, f"القلعة مهاجرة خارج مملكتها الأصلية (sourceKid={source_kid})."
+
+        km = self.get_ctrl("kingdomMapCtrl")
+        if isinstance(km, dict):
+            map_id = self._safe_int(km.get("mapId"), 0)
+            if map_id > 9995:
+                return True, f"القلعة داخل خريطة حرب/ساحة معركة خاصة (mapId={map_id})."
+            cur_map_info = km.get("curMapInfo")
+            if isinstance(cur_map_info, dict):
+                map_class = self._safe_int(cur_map_info.get("kingdomMapClass"), 0)
+                if map_class > 1:
+                    return True, f"القلعة داخل خريطة حرب خاصة (kingdomMapClass={map_class})."
+
+        return False, ""
+
     def is_command_hall_unlocked(self) -> Tuple[bool, str]:
         """
         فحص فتح قاعة القيادة وفق ثابت اللعبة الرسمي (constant.lua -> COMMANDHALL_OPEN_LV = 3) (0-Network).
-        إذا كانت بيانات قاعة القيادة مشحونة فعلاً في الذاكرة الحية تُعتبر القاعة مفتوحة مباشرة.
+        يتحقق أولاً أن القلعة داخل مملكتها الأصلية (منعاً لرفض 716002 Err_COMMAND_HALL_NOT_IN_SELF_KINGDOM).
         """
+        in_cross_war, war_reason = self.is_in_cross_war()
+        if in_cross_war:
+            return False, f"قاعة القيادة غير متاحة خارج المملكة الأصلية: {war_reason}"
+
         hall_data = self._get_command_hall_ctrl()
         has_hall = isinstance(hall_data, dict) and bool(
             hall_data.get("commandLv") or hall_data.get("commonTaskData") or hall_data.get("armyGroupTaskData")

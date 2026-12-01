@@ -11,6 +11,7 @@ import toast from 'react-hot-toast'
 import { ResourceBar } from './ResourceBar'
 import { TaskTabContent } from './TaskTabContent'
 import { ConfirmStopModal } from './ConfirmStopModal'
+import { CastleAvatar, getCastleSkinSrc, type CastleVisualStatus } from '../common/CastleAvatar'
 import { Castle, BotState } from '../../types'
 import { useBotControl, useRealBotStatus } from '../../hooks/useCastles'
 import { useAuth } from '../../hooks/useAuth'
@@ -197,11 +198,6 @@ function CastleCardInner({
   const emailPrefix = (castle.email || '').split('@')[0] || t('common.castle', 'قلعة')
   const isGenericName = !info?.lord_name || ['لورد الإمبراطورية', 'القلعة الملكية', 'قلعة جديدة', 'غير معروف', 'قلعة'].includes(info.lord_name)
   const displayLordName = isGenericName ? emailPrefix : info.lord_name
-
-  const avatarPath = info?.avatar || ''
-  const isCustomAvatar = Boolean(avatarPath && (avatarPath.startsWith('/') || avatarPath.includes('customAvatar') || avatarPath.startsWith('http')))
-  const avatarUrl = isCustomAvatar ? (avatarPath.startsWith('http') ? avatarPath : `/api/castles/${castle.id}/avatar`) : ''
-  const [imgError, setImgError] = useState(false)
 
   const isDeploying    = connState === 'deploying' || liveState === 'deploying' || realStatus === 'deploying'
   const isSealed       = !isDeploying && !isStoppingActive && (
@@ -411,49 +407,41 @@ function CastleCardInner({
             </span>
           )}
 
-          <div className="relative flex-shrink-0">
-            <div
-              className={clsx(
-                'flex justify-center items-center rounded-xl sm:rounded-2xl w-10 sm:w-12 h-10 sm:h-12 overflow-hidden font-black text-base castle-avatar',
-                isDeploying
-                  ? 'avatar-deploying bg-amber-500/20 border border-amber-400/60 text-amber-700 dark:text-amber-300'
-                  : isError || isSealed
-                  ? 'avatar-error bg-rose-100 dark:bg-rose-500/20 border border-rose-400/60 text-rose-700 dark:text-rose-300'
-                  : isRunningNow
-                  ? 'avatar-running bg-emerald-500/20 border border-emerald-400/60 text-emerald-700 dark:text-emerald-300'
-                  : isWaitingCycle
-                  ? 'avatar-waiting bg-sky-500/20 border border-sky-400/60 text-sky-700 dark:text-sky-300'
-                  : isDisconnected
-                  ? 'avatar-disconnected bg-amber-500/20 border border-amber-400/60 text-amber-700 dark:text-amber-300'
-                  : 'avatar-idle bg-gray-100 dark:bg-white/[0.05] border border-gray-200 dark:border-white/15 text-gray-500 dark:text-white/80'
-              )}
-            >
-              {isCustomAvatar && !imgError ? (
-                <img
-                  src={avatarUrl}
-                  alt={displayLordName}
-                  className="rounded-xl sm:rounded-2xl w-full h-full object-cover select-none"
-                  onError={() => setImgError(true)}
-                  loading="lazy"
-                />
-              ) : (
-                <img
-                  src="/images/castles/main_castle_square.png"
-                  alt={displayLordName}
-                  className="p-1 w-full h-full object-contain select-none"
-                  loading="lazy"
-                />
-              )}
-            </div>
-            {info.castle_level > 0 && (
-              <span
-                className="-bottom-1 absolute bg-amber-600 px-1.5 py-0.5 border border-amber-200/50 rounded-full font-black text-[9px] text-white leading-none select-none -end-1"
-                title={t('accounts.castleLevelTitle', 'القلعة الرئيسية - المستوى: {{level}}', { level: info.castle_level })}
-              >
-                {info.castle_level}
-              </span>
-            )}
-          </div>
+          <CastleAvatar
+            castleId={castle.id}
+            avatar={info?.avatar}
+            castleSkin={info?.castle_skin}
+            castleLevel={info?.castle_level || 0}
+            alt={displayLordName}
+            levelTitle={t('accounts.castleLevelTitle', 'القلعة الرئيسية - المستوى: {{level}}', { level: info?.castle_level || 1 })}
+            status={
+              (isDeploying
+                ? 'deploying'
+                : isError || isSealed
+                ? 'error'
+                : isRunningNow
+                ? 'running'
+                : isWaitingCycle
+                ? 'waiting'
+                : isDisconnected
+                ? 'disconnected'
+                : 'idle') as CastleVisualStatus
+            }
+            size="md"
+            avatarFrameClassName={
+              isDeploying
+                ? 'avatar-deploying bg-amber-500/20 border border-amber-400/60 text-amber-700 dark:text-amber-300'
+                : isError || isSealed
+                ? 'avatar-error bg-rose-100 dark:bg-rose-500/20 border border-rose-400/60 text-rose-700 dark:text-rose-300'
+                : isRunningNow
+                ? 'avatar-running bg-emerald-500/20 border border-emerald-400/60 text-emerald-700 dark:text-emerald-300'
+                : isWaitingCycle
+                ? 'avatar-waiting bg-sky-500/20 border border-sky-400/60 text-sky-700 dark:text-sky-300'
+                : isDisconnected
+                ? 'avatar-disconnected bg-amber-500/20 border border-amber-400/60 text-amber-700 dark:text-amber-300'
+                : 'avatar-idle bg-gray-100 dark:bg-white/[0.05] border border-gray-200 dark:border-white/15 text-gray-500 dark:text-white/80'
+            }
+          />
 
           <div className="flex-1 min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -466,7 +454,7 @@ function CastleCardInner({
                 title={t('accounts.castleLevelTitle', 'القلعة الرئيسية - المستوى: {{level}}', { level: info.castle_level || 1 })}
               >
                 <img
-                  src="/images/castles/main_castle_square.png"
+                  src={getCastleSkinSrc(info?.castle_skin, true)}
                   alt={t('accounts.mainCastle', 'القلعة الرئيسية')}
                   className="w-4 h-4 object-contain select-none shrink-0"
                   loading="lazy"

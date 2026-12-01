@@ -637,6 +637,7 @@ export function formatCastleFromApi(raw: any): Castle {
       },
       avatar:       cInfo.avatar || raw.avatar || '',
       image_id:     cInfo.imageId ?? cInfo.image_id ?? raw.image_id ?? 0,
+      castle_skin:  cInfo.castle_skin ?? raw.castle_skin ?? null,
     },
     resources: {
       food:                res.food ?? raw.food ?? 0,

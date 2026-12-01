@@ -6,6 +6,7 @@ import { Layout } from '../components/layout/Layout'
 import { TaskTabContent } from '../components/accounts/TaskTabContent'
 import { ResourceBar } from '../components/accounts/ResourceBar'
 import { StatusBadge } from '../components/ui/StatusBadge'
+import { CastleAvatar, type CastleVisualStatus } from '../components/common/CastleAvatar'
 import { useCastle } from '../hooks/useCastles'
 import { useAuth } from '../hooks/useAuth'
 import { useAppStore } from '../store/appStore'
@@ -49,17 +50,23 @@ export function CastleDetailPage() {
         <div className="p-5 glass-card">
           <div className="flex flex-wrap justify-between items-start gap-4">
             <div className="flex items-start gap-4">
-              <div className="flex flex-shrink-0 justify-center items-center bg-primary-900/60 dark:bg-primary-900/60 border border-primary-700/40 rounded-2xl w-14 h-14 overflow-hidden font-bold text-primary-400 text-xl">
-                {info.avatar && (info.avatar.startsWith('/') || info.avatar.includes('customAvatar')) ? (
-                  <img
-                    src={`/api/castles/${castle.id}/avatar`}
-                    alt={info.lord_name}
-                    className="rounded-2xl w-full h-full object-cover"
-                  />
-                ) : (
-                  info.castle_level
-                )}
-              </div>
+              <CastleAvatar
+                castleId={castle.id}
+                avatar={info?.avatar}
+                castleSkin={info?.castle_skin}
+                castleLevel={info?.castle_level || 0}
+                alt={info?.lord_name || ''}
+                levelTitle={t('accounts.castleLevelTitle', 'القلعة الرئيسية - المستوى: {{level}}', { level: info?.castle_level || 1 })}
+                status={
+                  (bot.state === 'running'
+                    ? 'running'
+                    : bot.state === 'error' || bot.state === 'sealed'
+                    ? 'error'
+                    : 'idle') as CastleVisualStatus
+                }
+                size="lg"
+                avatarFrameClassName="bg-primary-900/60 border border-primary-700/40 text-primary-400"
+              />
               <div>
                 <div className="flex flex-wrap items-center gap-3">
                   <h1 className="font-bold text-gray-900 dark:text-white text-xl">{info.lord_name}</h1>

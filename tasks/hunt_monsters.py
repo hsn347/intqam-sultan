@@ -12,7 +12,7 @@
        - انتهاء مهلة مدير المسيرات الكلية (self.max_duration_seconds() = 20 دقيقة افتراضياً).
        - انخفاض طاقة اللورد عن 10 (lordInfoCtrl["base"]["health"] < 10).
        - عدم العثور على وحش بالنوع والمستوى المحدد.
-       - عجز القلعة عن القتل المؤكد (عتبة 1.5x) بسبب ضيق سعة الفيلق أو إغلاق المستوى.
+       - عجز القلعة عن بلوغ الحد الأدنى للقوة (عتبة 1.0x، بسقف تعبئة 2.0x) بسبب ضيق سعة الفيلق أو إغلاق المستوى.
        - نقص الجنود أو نفاد الفيالق مع عدم وجود أي فيلق وحوش نشط بالخارج (أي كل الفيالق
          التي بالخارج هي جمع موارد أو استكشاف أطلال أو حراسة كنز أو لا توجد فيالق).
 
@@ -50,7 +50,8 @@ SERVER_QUEUE_TYPE_KILL_NPC = 1      # gMapMoveLineServerType.moveLineTypeKillNpc
 MAP_TYPE_NORMAL_NPC = 6             # gMapObjTypeDef.mapObjTypeNpc (mapDef.lua:10)
 MAP_TYPE_NEBULA_NPC = 56            # gMapObjTypeDef.nebulaNpc (mapDef.lua:56)
 
-DEFAULT_COMBAT_MIN_WIN_RATIO = 1.5  # عتبة القتل المؤكد الرسمية (المؤشر الأخضر في اللعبة)
+DEFAULT_COMBAT_MIN_WIN_RATIO = 1.0  # الحد الأدنى المقبول لنسبة القوة للهجوم دون النزول لمستوى أضعف
+DEFAULT_COMBAT_MAX_WIN_RATIO = 2.0  # السقف الأعلى لتعبئة الجيش مقابل قوة الوحش
 MIN_LORD_ENERGY = 10                # الخروج الفوري إذا كانت طاقة اللورد أقل من 10
 DEFAULT_WAIT_INTERVAL_SEC = 120.0   # انتظار دقيقتين عند انشغال فيالق الوحوش
 MIN_REMAINING_TIME_FOR_WAIT_SEC = 15.0
@@ -126,6 +127,35 @@ class HuntMonstersTask(MarchManagerTask):
     def _get_target_type_key(self, monster_type: str) -> str:
         """مفتاح النوع المستخدم في build_combat_army_formation و exclude_manager."""
         return "nebula_monster" if monster_type == "nebula" else "monster"
+
+    @staticmethod
+    def _protocol_monster_type_for_level(level: int) -> str:
+        """تحديد البروتوكول الرسمي تلقائياً حسب مستوى الوحش: 1..40 عادي (mapType=6)، 41..50 سحابي (mapType=56)."""
+        return "nebula" if int(level) >= 41 else "normal"
+
+    @staticmethod
+    def _monster_type_label(monster_type: str) -> str:
+        return "الوحوش السحابية" if monster_type == "nebula" else "الوحوش العادية"
+
+    def _resolve_live_target_ceiling(
+        self,
+        allow_nebula: bool,
+        requested_cap: Optional[int],
+    ) -> Tuple[int, Dict[str, Any]]:
+        """
+        حساب السقف الأعلى المفتوح فعلياً من الذاكرة الحية (0-Network) على السلم الموحّد 1..50:
+          - allow_nebula=False (الوحوش العادية أو النشاط اليومي): سقف 1..40.
+          - allow_nebula=True  (بطاقة وحوش السحاب): سلم موحّد 1..50 (ينزل تلقائياً إلى <= 40 عند أي مانع للسحاب).
+        """
+        info = self.get_unified_monster_unlock_info(allow_nebula=allow_nebula)
+        if not info.get("castle_unlocked", True):
+            return 0, info
+        max_cap = 50 if allow_nebula else 40
+        unlocked_max = max(1, min(max_cap, self._safe_int(info.get("max_allowed_level"), max_cap)))
+        if requested_cap is None:
+            return unlocked_max, info
+        clamped_req = max(1, min(max_cap, int(requested_cap)))
+        return min(clamped_req, unlocked_max), info
 
     def get_lord_energy(self) -> Optional[int]:
         """قراءة طاقة اللورد الحية من الذاكرة (lordInfoCtrl.base.health) بدون شبكة."""
@@ -329,6 +359,10 @@ class HuntMonstersTask(MarchManagerTask):
         if not hasattr(self, "build_combat_army_formation"):
             return False, "الدالة build_combat_army_formation غير موجودة في MarchManagerTask؛ أضفها أولاً إلى march_manager.py."
 
+        unlock_info = self.get_unified_monster_unlock_info(allow_nebula=False)
+        if not unlock_info["castle_unlocked"]:
+            return False, f"ميزة البحث عن الوحوش غير مفتوحة بعد لمستوى القلعة الحالي ({unlock_info['castle_level']} < 2)."
+
         min_energy = self._safe_int(self.config.get("min_energy", MIN_LORD_ENERGY), MIN_LORD_ENERGY)
         energy = self.get_lord_energy()
         if energy is not None and energy < min_energy:
@@ -503,68 +537,6 @@ class HuntMonstersTask(MarchManagerTask):
             return False, "انتهت مهلة مهمة مدير المسيرات (20 دقيقة) — إيقاف المهمة.", "ABORT_TIME_EXPIRED"
         return True, "", "CONTINUE"
 
-    def _try_build_saved_combat_formation(
-        self,
-        formation_id: int,
-        target_type_key: str,
-        level: int,
-        min_win_ratio: float,
-        combat_buff_factor: float,
-    ) -> Optional[Dict[str, Any]]:
-        """
-        محاولة استخدام التشكيلة المحفوظة رقم formation_id من الذاكرة الحية (0-Network)
-        فقط إذا كانت مضبوطة ومتوفرة وتضمن القتل المؤكد (>= min_win_ratio)،
-        وإلا تُرجع None للتراجع الآمن إلى build_combat_army_formation.
-        """
-        if formation_id <= 0 or not hasattr(self, "get_saved_formation"):
-            return None
-        saved = self.get_saved_formation(formation_id)
-        if not isinstance(saved, dict) or not saved.get("is_configured"):
-            return None
-
-        saved_soldiers: Dict[int, int] = saved.get("soldiers") or {}
-        if not saved_soldiers:
-            return None
-
-        avail_map = self.get_available_soldiers_map()
-        chosen_army: Dict[int, int] = {}
-        total_soldiers = 0
-        for aid, req_cnt in saved_soldiers.items():
-            have = int(avail_map.get(int(aid), 0))
-            take = min(have, int(req_cnt))
-            if take > 0:
-                chosen_army[int(aid)] = take
-                total_soldiers += take
-
-        if total_soldiers <= 0:
-            return None
-
-        avail_heroes = set(self.get_available_hero_ids()) if hasattr(self, "get_available_hero_ids") else set()
-        chosen_heroes = [int(h) for h in (saved.get("hero_ids") or []) if int(h) in avail_heroes]
-
-        target_fc = float(self.get_target_combat_fc(target_type_key, level) or 0.0)
-        if target_fc <= 0.0:
-            return None
-
-        army_power = sum(
-            cnt * float(self._get_soldier_combat_power(aid))
-            for aid, cnt in chosen_army.items()
-        ) * max(0.1, float(combat_buff_factor))
-        win_ratio = army_power / target_fc
-
-        if win_ratio < min_win_ratio:
-            return None
-
-        return {
-            "ok": True,
-            "can_kill": True,
-            "army": chosen_army,
-            "hero_ids": chosen_heroes,
-            "total_soldiers": total_soldiers,
-            "win_ratio": win_ratio,
-            "tier": f"تشكيلة #{formation_id}",
-        }
-
     # ------------------------------------------------------------------
     # محرك التنفيذ الرئيسي للوضعين (daily_tasks & hunt)
     # ------------------------------------------------------------------
@@ -572,27 +544,27 @@ class HuntMonstersTask(MarchManagerTask):
     async def run(self) -> TaskResult:
         mode = self._get_mode()
         monster_type = self._get_monster_type()
-        target_type_key = self._get_target_type_key(monster_type)
+        allow_nebula = (mode != "daily_tasks") and (monster_type == "nebula")
+        form_target_type = "unified_monster" if allow_nebula else "monster"
+        auto_downgrade = bool(self.config.get("auto_downgrade", True))
+
         raw_lv = self.config.get("monster_level")
         if raw_lv is None or str(raw_lv).strip().lower() in ("", "0", "auto", "none"):
-            # ضبط تلقائي لأقصى مستوى مفتوح وتقدر عليه القلعة لأي نوع (عادي 1..40 أو سحاب 41..50)
-            max_unlocked = 0
-            if hasattr(self, "get_max_can_kill_monster_level"):
-                try:
-                    max_unlocked = self._safe_int(self.get_max_can_kill_monster_level(), 0)
-                except Exception:
-                    max_unlocked = 0
-            if monster_type == "nebula":
-                req_level = max(41, min(50, max_unlocked if max_unlocked >= 41 else 50))
-            else:
-                req_level = max(1, min(40, max_unlocked if max_unlocked >= 1 else 40))
-            auto_downgrade = bool(self.config.get("auto_downgrade", True))
+            requested_cap: Optional[int] = None
         else:
-            default_lv = 41 if monster_type == "nebula" else 15
-            req_level = self._safe_int(raw_lv, default_lv)
-            auto_downgrade = bool(self.config.get("auto_downgrade", True))
+            default_lv = 41 if allow_nebula else 15
+            max_cap = 50 if allow_nebula else 40
+            requested_cap = max(1, min(max_cap, self._safe_int(raw_lv, default_lv)))
+
+        req_level, unlock_info = self._resolve_live_target_ceiling(allow_nebula, requested_cap)
+        if not unlock_info["castle_unlocked"]:
+            msg = f"ميزة البحث عن الوحوش غير مفتوحة بعد لمستوى القلعة الحالي ({unlock_info['castle_level']} < 2)."
+            self.log(f"⏭️ [صيد الوحوش] {msg}")
+            return TaskResult(success=False, skipped=True, message=msg)
 
         min_win_ratio = float(self.config.get("min_win_ratio", DEFAULT_COMBAT_MIN_WIN_RATIO))
+        raw_max_ratio = self.config.get("max_win_ratio", DEFAULT_COMBAT_MAX_WIN_RATIO)
+        max_win_ratio: Optional[float] = float(raw_max_ratio) if raw_max_ratio is not None else None
         strategy = str(self.config.get("strategy", "max_power")).strip().lower()
         combat_buff_factor = float(self.config.get("combat_buff_factor", 1.0))
         min_energy = self._safe_int(self.config.get("min_energy", MIN_LORD_ENERGY), MIN_LORD_ENERGY)
@@ -623,19 +595,36 @@ class HuntMonstersTask(MarchManagerTask):
                 self.log(f"⏭️ [صيد الوحوش - يومي] {msg}")
                 return TaskResult(success=False, skipped=True, message=msg)
 
-        type_label = "الوحوش السحابية" if monster_type == "nebula" else "الوحوش العادية"
+        if allow_nebula and not unlock_info["nebula_unlocked"]:
+            self.log(
+                f"ℹ️ [صيد الوحوش - السلم الموحّد] {unlock_info['nebula_block_reason']} — "
+                f"الانتقال التلقائي إلى أعلى وحش عادي مفتوح ({req_level}) للصعود نحو السحاب."
+            )
+        elif requested_cap is not None and req_level < requested_cap:
+            self.log(
+                f"🔓 [صيد الوحوش] المستوى المطلوب ({requested_cap}) غير مفتوح بعد — "
+                f"البدء بأعلى مستوى مفتوح حالياً ({req_level}) مع الصعود التلقائي."
+            )
+
+        type_label = "السلم الموحّد (1–50)" if allow_nebula else "الوحوش العادية"
         mode_label = f"النشاط اليومي (المطلوب إرسال: {daily_needed})" if mode == "daily_tasks" else "الهجوم اللانهائي"
         energy_now = self.get_lord_energy()
+        ratio_label = (
+            f"{min_win_ratio:.2f}×–{max_win_ratio:.2f}×"
+            if max_win_ratio is not None
+            else f"≥ {min_win_ratio:.2f}×"
+        )
         self.log(
             f"⚔️ [صيد الوحوش] الوضع: {mode_label} | النوع: {type_label} | المستوى: {req_level} | "
-            f"العتبة: {min_win_ratio:.2f}× | طاقة اللورد: {energy_now if energy_now is not None else 'غير معروفة'} | "
+            f"نطاق القوة: {ratio_label} | طاقة اللورد: {energy_now if energy_now is not None else 'غير معروفة'} | "
             f"الفيالق الشاغرة: {self.get_available_marches_count()}"
         )
 
         sent_marches: List[Dict[str, Any]] = []
         stop_reason = ""
         manager_signal = "CONTINUE"
-        current_level = req_level
+        base_target_level = req_level
+        current_level = base_target_level
         consecutive_dispatch_errors = 0
 
         while True:
@@ -677,25 +666,36 @@ class HuntMonstersTask(MarchManagerTask):
                     stop_reason = reason
                     manager_signal = sig
                     break
+                current_level = base_target_level
                 continue
 
-            # 5) محاولة استخدام التشكيلة المحفوظة المختارة في المود العادي، وإلا التشكيل القتالي التلقائي المضمون (0-Network)
-            formation_id = self._safe_int(self.config.get("formation_id", 0), 0) if mode == "hunt" else 0
-            formation = self._try_build_saved_combat_formation(
-                formation_id=formation_id,
-                target_type_key=target_type_key,
+            # 4.5) تحديث السقف الأعلى المفتوح لحظياً من الذاكرة الحية (0-Network) للصعود التلقائي داخل نفس الدورة
+            live_ceiling, _ = self._resolve_live_target_ceiling(allow_nebula, requested_cap)
+            if live_ceiling != base_target_level:
+                if live_ceiling > base_target_level:
+                    self.log(
+                        f"🆙 [صيد الوحوش] تم فتح مستوى أعلى في الذاكرة الحية "
+                        f"({base_target_level} → {live_ceiling}) — الترقية التلقائية للهدف!"
+                    )
+                    if current_level >= base_target_level:
+                        current_level = live_ceiling
+                else:
+                    self.log(
+                        f"🔒 [صيد الوحوش] تغيّر السقف المفتوح حالياً "
+                        f"({base_target_level} → {live_ceiling}) — التكيف الآمن تلقائياً."
+                    )
+                    current_level = min(current_level, live_ceiling)
+                base_target_level = live_ceiling
+
+            # 5) التشكيل القتالي التلقائي الذكي (0-Network | نطاق 1.0× إلى 2.0×) لجميع الأوضاع دون الاعتماد على التشكيلة المحفوظة
+            formation = self.build_combat_army_formation(
+                target_type=form_target_type,
                 level=current_level,
+                strategy=strategy,
                 min_win_ratio=min_win_ratio,
+                max_win_ratio=max_win_ratio,
                 combat_buff_factor=combat_buff_factor,
             )
-            if not formation:
-                formation = self.build_combat_army_formation(
-                    target_type=target_type_key,
-                    level=current_level,
-                    strategy=strategy,
-                    min_win_ratio=min_win_ratio,
-                    combat_buff_factor=combat_buff_factor,
-                )
 
             if not formation.get("ok") or not formation.get("can_kill"):
                 err_code = str(formation.get("error_code", "UNKNOWN"))
@@ -708,6 +708,7 @@ class HuntMonstersTask(MarchManagerTask):
                             f"🔓 [صيد الوحوش] المستوى المطلوب ({current_level}) غير مفتوح بعد — "
                             f"سيتم الهجوم تلقائياً بأعلى مستوى مفتوح في القلعة: {max_unlocked}."
                         )
+                        base_target_level = max_unlocked
                         current_level = max_unlocked
                         continue
 
@@ -731,6 +732,7 @@ class HuntMonstersTask(MarchManagerTask):
                             stop_reason = reason
                             manager_signal = sig
                             break
+                        current_level = base_target_level
                         continue
                     blk_sig, _ = self.evaluate_march_block_signal(require_soldiers=True, soldier_shortage=True)
                     manager_signal = (
@@ -750,27 +752,33 @@ class HuntMonstersTask(MarchManagerTask):
                 )
                 break
 
-            # 6) البحث عن أفضل وحش من النوع والمستوى المحدد
-            target = await self._call_search_best_monster(monster_type=monster_type, level=current_level)
+            # 6) البحث عن أفضل وحش بالبروتوكول الرسمي المطابق لمستوى الهدف (1..40 عادي | 41..50 سحابي)
+            eff_monster_type = self._protocol_monster_type_for_level(current_level)
+            eff_type_label = self._monster_type_label(eff_monster_type)
+            target = await self._call_search_best_monster(monster_type=eff_monster_type, level=current_level)
             if not target:
-                stop_reason = f"لم يتم العثور على وحش ({type_label}) مستوى {current_level} على الخريطة — إيقاف الصيد."
+                stop_reason = f"لم يتم العثور على وحش ({eff_type_label}) مستوى {current_level} على الخريطة — إيقاف الصيد."
                 break
 
             tx = self._safe_int(target.get("x"), -1)
             ty = self._safe_int(target.get("y"), -1)
             found_lv = self._safe_int(target.get("level"), current_level)
             dist = float(target.get("distance") or 0.0)
+            found_monster_type = self._protocol_monster_type_for_level(found_lv)
+            found_target_key = self._get_target_type_key(found_monster_type)
+            found_type_label = self._monster_type_label(found_monster_type)
 
             if found_lv != current_level:
                 formation = self.build_combat_army_formation(
-                    target_type=target_type_key,
+                    target_type=form_target_type,
                     level=found_lv,
                     strategy=strategy,
                     min_win_ratio=min_win_ratio,
+                    max_win_ratio=max_win_ratio,
                     combat_buff_factor=combat_buff_factor,
                 )
                 if not formation.get("ok") or not formation.get("can_kill"):
-                    await self._safe_release_target(target, target_type_key)
+                    await self._safe_release_target(target, found_target_key)
                     stop_reason = formation.get(
                         "reason",
                         f"الوحش المكتشف مستوى {found_lv} لا يمكن قتله بشكل مؤكد.",
@@ -779,13 +787,13 @@ class HuntMonstersTask(MarchManagerTask):
 
             if dry_run:
                 self.log(
-                    f"🧪 [DRY-RUN] جاهز لمهاجمة {type_label} مستوى {found_lv} في ({tx}, {ty}) "
+                    f"🧪 [DRY-RUN] جاهز لمهاجمة {found_type_label} مستوى {found_lv} في ({tx}, {ty}) "
                     f"(المسافة: {dist:.1f}) | جنود: {formation['total_soldiers']:,} | "
                     f"أبطال: {formation['hero_ids']} | نسبة القوة: {formation['win_ratio']:.2f}× ({formation.get('tier')})"
                 )
                 sent_marches.append({
                     "dry_run": True,
-                    "target": {"x": tx, "y": ty, "level": found_lv, "type": monster_type},
+                    "target": {"x": tx, "y": ty, "level": found_lv, "type": found_monster_type},
                     "total_soldiers": formation["total_soldiers"],
                     "hero_ids": formation["hero_ids"],
                     "win_ratio": formation["win_ratio"],
@@ -797,13 +805,13 @@ class HuntMonstersTask(MarchManagerTask):
             await asyncio.sleep(random.uniform(0.35, 0.85))
             self.log(
                 f"🚀 [صيد الوحوش] إرسال {formation['total_soldiers']:,} جندي "
-                f"(أبطال: {formation['hero_ids']}) نحو {type_label} مستوى {found_lv} في ({tx}, {ty}) | "
+                f"(أبطال: {formation['hero_ids']}) نحو {found_type_label} مستوى {found_lv} في ({tx}, {ty}) | "
                 f"نسبة القوة: {formation['win_ratio']:.2f}×"
             )
             dispatch_res = await self.dispatch_monster_march(
                 target=target,
                 formation=formation,
-                monster_type=monster_type,
+                monster_type=found_monster_type,
                 level=found_lv,
             )
 
@@ -821,6 +829,8 @@ class HuntMonstersTask(MarchManagerTask):
             self.log(
                 f"✅ [صيد الوحوش] انطلق الفيلق #{len(sent_marches)} نحو ({tx}, {ty})."
             )
+            # إعادة تجربة المستوى الأعلى المستهدف في المحاولة التالية (0-Network) حتى يعود الفيلق القوي لأعلى مستوى فور عودته
+            current_level = base_target_level
 
             await asyncio.sleep(random.uniform(0.6, 1.3))
 
@@ -937,6 +947,7 @@ async def _run_cli_live(args: argparse.Namespace) -> int:
             "monster_type": args.monster_type,
             "monster_level": args.level,
             "min_win_ratio": args.win_ratio,
+            "max_win_ratio": args.max_win_ratio,
             "strategy": args.strategy,
             "combat_buff_factor": args.buff_factor,
             "auto_downgrade": args.auto_downgrade,
@@ -975,7 +986,8 @@ def _main() -> None:
     parser.add_argument("--mode", default="hunt", choices=["hunt", "daily_tasks"], help="وضع الصيد: hunt (لا نهائي) أو daily_tasks (النشاط اليومي)")
     parser.add_argument("--monster-type", default="normal", choices=["normal", "nebula"], help="نوع الوحش: normal (1..40) أو nebula (41..50)")
     parser.add_argument("--level", type=int, default=None, help="مستوى الوحش المستهدف (افتراضي 15 للوحوش العادية، 41 للسحابية)")
-    parser.add_argument("--win-ratio", type=float, default=DEFAULT_COMBAT_MIN_WIN_RATIO, help="عتبة القتل المؤكد (افتراضي 1.5)")
+    parser.add_argument("--win-ratio", type=float, default=DEFAULT_COMBAT_MIN_WIN_RATIO, help="الحد الأدنى لنسبة القوة للهجوم (افتراضي 1.0)")
+    parser.add_argument("--max-win-ratio", type=float, default=DEFAULT_COMBAT_MAX_WIN_RATIO, help="السقف الأعلى لتعبئة الجيش مقابل قوة الوحش (افتراضي 2.0)")
     parser.add_argument("--strategy", default="max_power", choices=["max_power", "exact_threshold", "strict_overkill"], help="استراتيجية تشكيل الجيش")
     parser.add_argument("--buff-factor", type=float, default=1.0, help="معامل بوف القلعة القتالي (افتراضي 1.0)")
     parser.add_argument("--auto-downgrade", action="store_true", help="النزول تلقائياً لأعلى مستوى موصى به إذا عجز الفيلق عن المستوى المطلوب")

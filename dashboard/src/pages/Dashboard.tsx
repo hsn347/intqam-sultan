@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { Layout } from '../components/layout/Layout'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { BotCapabilities } from '../components/dashboard/BotCapabilities'
+import { CastleAvatar, getCastleSkinSrc, type CastleVisualStatus } from '../components/common/CastleAvatar'
 import { useAuth } from '../hooks/useAuth'
 import { useCastles } from '../hooks/useCastles'
 import { Plus, Zap, Bot, Crown, AlertTriangle, AlertCircle, ShieldAlert, Clock } from 'lucide-react'
@@ -284,9 +285,9 @@ export function DashboardPage() {
             <div className="flex justify-between items-center px-3.5 sm:px-5 py-3 sm:py-3.5 border-gray-100 dark:border-white/8 border-b">
               <div className="flex items-center gap-2">
                 <img
-                  src="/images/castles/main_castle_square.png"
+                  src={getCastleSkinSrc(1, true)}
                   alt=""
-                  className="w-5 h-5 object-contain select-none"
+                  className="w-6 h-6 object-contain select-none castle-skin-shadow-idle"
                   loading="lazy"
                 />
                 <h2 className="font-semibold text-sm sm:text-base brand-title">{t('dashboard.recentActivity')}</h2>
@@ -308,6 +309,9 @@ export function DashboardPage() {
                 const isGenericName = !info?.lord_name || ['لورد الإمبراطورية', 'القلعة الملكية', 'قلعة جديدة', 'غير معروف', 'قلعة'].includes(info.lord_name)
                 const displayLordName = isGenericName ? emailPrefix : info.lord_name
                 const castleLevel = info?.castle_level || 1
+                const st = String(c.bot_status?.state || 'idle')
+                const visualStatus: CastleVisualStatus =
+                  st === 'running' ? 'running' : st === 'error' || st === 'sealed' ? 'error' : st === 'waiting' ? 'waiting' : 'idle'
 
                 return (
                   <Link
@@ -316,21 +320,17 @@ export function DashboardPage() {
                     className="flex justify-between items-center px-3.5 sm:px-5 py-2.5 sm:py-3.5"
                   >
                     <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-                      <div className="relative flex-shrink-0">
-                        <div className="flex justify-center items-center bg-amber-500/10 p-1 border border-amber-500/25 rounded-xl sm:rounded-2xl w-11 sm:w-14 h-11 sm:h-14 overflow-hidden">
-                          <img
-                            src="/images/castles/main_castle_square.png"
-                            alt={displayLordName}
-                            className="w-full h-full object-contain select-none"
-                            loading="lazy"
-                          />
-                        </div>
-                        {castleLevel > 0 && (
-                          <span className="-bottom-1 absolute bg-amber-600 px-1.5 py-0.5 border border-amber-300/40 rounded-full font-black text-[9px] text-white sm:text-[10px] leading-none select-none -end-1">
-                            {castleLevel}
-                          </span>
-                        )}
-                      </div>
+                      <CastleAvatar
+                        castleId={c.id}
+                        avatar={info?.avatar}
+                        castleSkin={info?.castle_skin}
+                        castleLevel={castleLevel}
+                        alt={displayLordName}
+                        levelTitle={t('accounts.castleLevelTitle', 'القلعة الرئيسية - المستوى: {{level}}', { level: castleLevel })}
+                        status={visualStatus}
+                        size="md"
+                        avatarFrameClassName="bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300"
+                      />
 
                       <div className="flex-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">

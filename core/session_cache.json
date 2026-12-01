@@ -98,6 +98,15 @@
       "osVersion": "13",
       "timestamp": 1795955205.748199,
       "source": "sdk_passport"
+    },
+    "zzknonn@gmail.com": {
+      "userId": "e47bc717c72f4d9589aa50a386224abe",
+      "sessionId": "akWu/USNwXUt7QYjuFmJygmkt7ghs+OyUYiOU5BSMoI7LxMpfQXqVoWqCA/NGXcaOyAhbN7SfO0xNGOGcIUOJw==",
+      "deviceId": "5c3a3132b5ca0aa55a987757c27d64c3",
+      "model": "CPH2449",
+      "osVersion": "13",
+      "timestamp": 1796153935.4377477,
+      "source": "sdk_passport"
     }
   }
 }
