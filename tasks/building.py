@@ -462,6 +462,32 @@ class BuildingTask(BaseTask):
                 return bi
         return {}
 
+    @staticmethod
+    def _resolve_queue_target_lv(q_info: Dict[str, Any], inner: Dict[str, Any]) -> int:
+        """
+        تحديد المستوى المستهدف للمبنى عند اكتمال الطابور بدقة (buildLogic.lua:857-872 / cityCtrl.lua:49-56):
+        - الطابور المحلي المؤقت (_synthetic=True) يحفظ المستوى المستهدف مباشرة في lv.
+        - طابور السيرفر الحقيقي عند الترقية (optype == "2") يرسل المستوى الحالي قبل الترقية، لذا المستهدف هو lv + 1.
+        - طابور السيرفر عند التشييد الجديد (optype == "0") يرسل مستوى البداية (initlv) كما هو.
+        """
+        raw_lv = int(inner.get("lv", 0) or q_info.get("lv", 0) or 0)
+        if q_info.get("_synthetic"):
+            return raw_lv
+        optype = str(inner.get("optype", q_info.get("optype", "")) or "")
+        if optype == "2" and raw_lv > 0:
+            return raw_lv + 1
+        return raw_lv
+
+    def _resolve_building_index(self, bid: str, iid: str) -> str:
+        """استخراج موقع المبنى (index) من cityCtrl.blist بدلالة (bid, iid) عند غياب index في حزمة الطابور"""
+        if not bid or iid == "":
+            return ""
+        for b in self._get_city_buildings():
+            bi = b.get("binfo", {})
+            if isinstance(bi, dict) and str(bi.get("bid", "")) == str(bid) and str(bi.get("iid", "")) == str(iid):
+                return str(bi.get("index", ""))
+        return ""
+
     async def refresh_active_queues(self, force_query: bool = False) -> Dict[str, Dict[str, Any]]:
         """
         تحديث طوابير البناء النشطة:
@@ -485,9 +511,10 @@ class BuildingTask(BaseTask):
                     rem = max(0.0, (st + tt) - now_ts) if st > 0 else float(q_info.get("ottime", 0) or tt)
                     inner = q_info.get("data", {}) if isinstance(q_info.get("data"), dict) else q_info
                     bid = str(inner.get("bid", "") or q_info.get("bid", ""))
-                    lv = int(inner.get("lv", 0) or q_info.get("lv", 0) or 0)
-                    idx = str(inner.get("index", "") or q_info.get("index", ""))
+                    lv = self._resolve_queue_target_lv(q_info, inner)
                     iid = str(inner.get("iid", "") or q_info.get("iid", ""))
+                    idx = str(inner.get("index", "") or q_info.get("index", "")) or self._resolve_building_index(bid, iid)
+                    is_synth = bool(q_info.get("_synthetic", False))
                     if rem > 0 and bid:
                         active[qtype] = {
                             "qtype": qtype,
@@ -496,6 +523,7 @@ class BuildingTask(BaseTask):
                             "index": idx,
                             "iid": iid,
                             "remain_time": rem,
+                            "is_synthetic": is_synth,
                             "raw": q_info,
                         }
                     else:
@@ -515,46 +543,122 @@ class BuildingTask(BaseTask):
             self.active_queues = active
             return active
 
+        # حفظ نسخة من الطوابير السابقة في الذاكرة لمطابقة الاكتمال أو تبديل الخانة (1200 <-> 1201) بدقة
+        prev_entries: Dict[str, Dict[str, Any]] = {}
+        if isinstance(q_ctrl, dict):
+            for qt in ("1200", "1201"):
+                pq = q_ctrl.get(qt)
+                if isinstance(pq, dict):
+                    p_inner = pq.get("data", {}) if isinstance(pq.get("data"), dict) else pq
+                    p_bid = str(p_inner.get("bid", "") or pq.get("bid", ""))
+                    p_iid = str(p_inner.get("iid", "") or pq.get("iid", ""))
+                    p_idx = str(p_inner.get("index", "") or pq.get("index", "")) or self._resolve_building_index(p_bid, p_iid)
+                    prev_entries[qt] = {
+                        "bid": p_bid,
+                        "lv": self._resolve_queue_target_lv(pq, p_inner),
+                        "index": p_idx,
+                        "iid": p_iid,
+                        "is_synthetic": bool(pq.get("_synthetic", False)),
+                    }
+
         # استعلام رسمي من السيرفر عند اللزوم فقط (CMD 1003 / SubCMD 1)
+        # ملاحظة بروتوكولية (queueCtrl.lua:40-48 & msgCtrl.lua:37-38): حزمة 1003/1 تعيد data مباشرة بدون حقل err
         resp = await self.safe_query("1003", "1", {}, min_delay=0.5, max_delay=0.9)
-        if resp and isinstance(resp, dict):
-            r_data = resp.get("data", {})
-            if isinstance(r_data, dict):
-                now_ts = time.time()
-                for qtype in ["1200", "1201"]:
-                    q_info = r_data.get(qtype)
-                    if isinstance(q_info, dict):
-                        inner = q_info.get("data", {}) if isinstance(q_info.get("data"), dict) else q_info
-                        bid = str(inner.get("bid", "") or q_info.get("bid", ""))
-                        lv = int(inner.get("lv", 0) or q_info.get("lv", 0) or 0)
-                        idx = str(inner.get("index", "") or q_info.get("index", ""))
-                        iid = str(inner.get("iid", "") or q_info.get("iid", ""))
-                        st = float(q_info.get("starttime", 0) or 0)
-                        tt = float(q_info.get("totaltime", 0) or 0)
-                        rem = max(0.0, (st + tt) - now_ts) if st > 0 else float(q_info.get("ottime", 0) or tt)
-                        if rem > 0 and bid:
-                            active[qtype] = {
-                                "qtype": qtype,
-                                "bid": bid,
-                                "lv": lv,
-                                "index": idx,
-                                "iid": iid,
-                                "remain_time": rem,
-                                "raw": q_info,
-                            }
-                            if isinstance(q_ctrl, dict):
-                                q_ctrl[str(qtype)] = q_info
-                        else:
-                            if bid:
-                                self.sync_in_memory_completed_queue(
-                                    qtype,
-                                    bid,
-                                    lv if lv > 0 else None,
-                                    index=idx or None,
-                                    iid=iid or None,
-                                )
-                            elif isinstance(q_ctrl, dict):
-                                q_ctrl.pop(str(qtype), None)
+        raw_err = resp.get("err") if isinstance(resp, dict) else "-1"
+        is_resp_ok = (
+            isinstance(resp, dict)
+            and resp.get("_ok") is not False
+            and (raw_err is None or str(raw_err).strip() in ("", "0", "Err_None", "None"))
+        )
+        raw_payload = resp.get("data") if is_resp_ok else None
+        if isinstance(raw_payload, dict):
+            if isinstance(raw_payload.get("queueCtrl"), dict):
+                r_data = raw_payload["queueCtrl"]
+            elif isinstance(raw_payload.get("retdata"), dict):
+                r_data = raw_payload["retdata"]
+            else:
+                r_data = raw_payload
+        elif isinstance(raw_payload, list):
+            r_data = {
+                str(q.get("qtype") or q.get("queuetype") or ""): q
+                for q in raw_payload
+                if isinstance(q, dict) and (q.get("qtype") or q.get("queuetype"))
+            }
+        else:
+            return dict(self.active_queues)
+        now_ts = time.time()
+        for qtype in ["1200", "1201"]:
+            q_info = r_data.get(qtype)
+            if isinstance(q_info, dict):
+                inner = q_info.get("data", {}) if isinstance(q_info.get("data"), dict) else q_info
+                bid = str(inner.get("bid", "") or q_info.get("bid", ""))
+                lv = self._resolve_queue_target_lv(q_info, inner)
+                iid = str(inner.get("iid", "") or q_info.get("iid", ""))
+                idx = str(inner.get("index", "") or q_info.get("index", "")) or self._resolve_building_index(bid, iid)
+                if not idx and bid:
+                    for p_item in prev_entries.values():
+                        if p_item["bid"] == bid and p_item["is_synthetic"] and p_item["index"]:
+                            idx = p_item["index"]
+                            if iid and iid != "0":
+                                for b in self._get_city_buildings():
+                                    bi = b.get("binfo", {})
+                                    if isinstance(bi, dict) and str(bi.get("index", "")) == idx:
+                                        bi["iid"] = iid
+                                        break
+                            break
+                st = float(q_info.get("starttime", 0) or 0)
+                tt = float(q_info.get("totaltime", 0) or 0)
+                rem = max(0.0, (st + tt) - now_ts) if st > 0 else float(q_info.get("ottime", 0) or tt)
+                if rem > 0 and bid:
+                    active[qtype] = {
+                        "qtype": qtype,
+                        "bid": bid,
+                        "lv": lv,
+                        "index": idx,
+                        "iid": iid,
+                        "remain_time": rem,
+                        "is_synthetic": False,
+                        "raw": q_info,
+                    }
+                elif bid:
+                    self.sync_in_memory_completed_queue(
+                        qtype,
+                        bid,
+                        lv if lv > 0 else None,
+                        index=idx or None,
+                        iid=iid or None,
+                    )
+
+        # تسوية أي طابور سابق انتهى فعلياً على السيرفر ولم يعد ضمن الطوابير النشطة
+        for prev_qt, p_item in prev_entries.items():
+            p_bid = p_item["bid"]
+            if not p_bid:
+                continue
+            still_active = any(
+                act["bid"] == p_bid
+                and (
+                    (p_item["index"] and act["index"] == p_item["index"])
+                    or (p_item["iid"] not in ("", "0") and act["iid"] == p_item["iid"])
+                    or (p_item["is_synthetic"] and p_item["iid"] in ("", "0"))
+                )
+                for act in active.values()
+            )
+            if not still_active:
+                self.sync_in_memory_completed_queue(
+                    prev_qt,
+                    p_bid,
+                    p_item["lv"] if p_item["lv"] > 0 else None,
+                    index=p_item["index"] or None,
+                    iid=p_item["iid"] or None,
+                )
+
+        if isinstance(q_ctrl, dict):
+            for qt in ("1200", "1201"):
+                if qt in active:
+                    q_ctrl[qt] = active[qt]["raw"]
+                else:
+                    q_ctrl.pop(qt, None)
+
         self.active_queues = active
         return active
 
@@ -668,7 +772,7 @@ class BuildingTask(BaseTask):
 
         iid_final = resolved_iid or "0"
 
-        # 2. إضافة الطابور النشط في queueCtrl
+        # 2. إضافة الطابور النشط في queueCtrl (موسوم بـ _synthetic لأن cost_time خام قبل تخفيضات الأبحاث والـ VIP)
         qctrl = self.get_ctrl("queueCtrl")
         if isinstance(qctrl, dict):
             qctrl[qtype_str] = {
@@ -676,6 +780,7 @@ class BuildingTask(BaseTask):
                 "starttime": now_ts,
                 "totaltime": cost_time,
                 "ottime": cost_time,
+                "_synthetic": True,
                 "data": {
                     "bid": bid_str,
                     "lv": str(target_lv),
@@ -692,6 +797,7 @@ class BuildingTask(BaseTask):
             "index": str(index),
             "iid": iid_final,
             "remain_time": float(cost_time),
+            "is_synthetic": True,
             "raw": qctrl.get(qtype_str, {}) if isinstance(qctrl, dict) else {},
         }
 
@@ -1317,15 +1423,46 @@ class BuildingTask(BaseTask):
         if not q_info:
             return False, 0, "الطابور فارغ بالفعل"
 
+        # إذا كان الطابور منشأً محلياً للتو بعد 1001/2 أو 1001/3 (وقت خام قبل البفات)، نجلب وقته الفعلي من السيرفر (1003/1)
+        # لمنع الهدر المفرط لبطاقات التسريع ومنع خطأ 1010 (Err_QUEUE_NOT_FOUND)
+        if q_info.get("is_synthetic"):
+            expected_bid = str(q_info.get("bid", ""))
+            expected_idx = str(q_info.get("index", ""))
+            expected_iid = str(q_info.get("iid", ""))
+            queues = await self.refresh_active_queues(force_query=True)
+            q_info = queues.get(str(qtype))
+            if not q_info or str(q_info.get("bid", "")) != expected_bid:
+                matched_qt = None
+                for alt_qt, alt_info in queues.items():
+                    if str(alt_info.get("bid", "")) == expected_bid and (
+                        (expected_idx and str(alt_info.get("index", "")) == expected_idx)
+                        or (expected_iid not in ("", "0") and str(alt_info.get("iid", "")) == expected_iid)
+                        or expected_iid in ("", "0")
+                    ):
+                        matched_qt = alt_qt
+                        break
+                if matched_qt:
+                    qtype = matched_qt
+                    q_info = queues[matched_qt]
+                elif not q_info:
+                    b_done_name = BUILDING_INFO.get(expected_bid, {}).get("name", f"مبنى #{expected_bid}")
+                    self.log(f"🎉 [Building] اكتملت ترقية {b_done_name} على السيرفر بالفعل دون الحاجة لتسريع!")
+                    return True, 0, "مكتمل بالفعل بالسيرفر"
+            if q_info.get("is_synthetic"):
+                self.log(f"⚠️ [Building] تعذر جلب الوقت الفعلي لطابور {qtype} من السيرفر — تأجيل التسريع حفاظاً على البطاقات.")
+                return False, 0, "تعذر التحقق من وقت الطابور الفعلي بالسيرفر"
+
+        q_read_ts = time.time()
         bid = str(q_info.get("bid", ""))
         target_lv = int(q_info.get("lv", 0) or 0)
         q_index = str(q_info.get("index", "") or q_info.get("raw", {}).get("data", {}).get("index", "")) or None
+        q_iid = str(q_info.get("iid", "") or q_info.get("raw", {}).get("data", {}).get("iid", "")) or None
         remain_sec = float(q_info.get("remain_time", 0) or 0)
         b_meta = BUILDING_INFO.get(bid, {})
         b_name = b_meta.get("name", f"مبنى #{bid}")
 
         if remain_sec <= 0:
-            self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index)
+            self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index, iid=q_iid)
             return True, 0, "مكتمل بالفعل"
 
         if remain_sec < 60:
@@ -1344,10 +1481,13 @@ class BuildingTask(BaseTask):
                 "decreaseTime": "0",
             }, min_delay=0.5, max_delay=0.9)
 
-            if resp_free and str(resp_free.get("err", "-1")) in ("0", "1010"):
+            free_err = str(resp_free.get("err", "-1")) if isinstance(resp_free, dict) else "-1"
+            if free_err in ("0", "1010"):
                 self.log(f"🎉 تم إنهاء ترقية {b_name} بالتسريع المجاني الفوري!")
-                self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index)
+                self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index, iid=q_iid)
                 return True, int(remain_sec), "تم الإنهاء بالتسريع المجاني الفوري"
+            if free_err == "1011":
+                free_sec = BASE_FREE_SPEEDUP_SECONDS
 
         # الخطوة 2: حلّال الحقيبة الجشع لتجميع الأدوات المطلوبة
         bag = self.get_ctrl("backpackCtrl") or {}
@@ -1418,33 +1558,49 @@ class BuildingTask(BaseTask):
         err_code = str(resp_tool.get("err", "-1")) if isinstance(resp_tool, dict) else "-1"
         if err_code in ("0", "1010"):
             # خصم أدوات التسريع من الحقيبة يتم تلقائياً عبر إشعار NOTIFY_BACKPACK (1) عند err=="0"
+            t_data = resp_tool.get("data", {}) if isinstance(resp_tool, dict) and isinstance(resp_tool.get("data"), dict) else {}
+            srv_dec = float(t_data.get("decreaseTime", 0) or 0)
+            applied_reduction = int(srv_dec) if srv_dec > 0 else int(total_reduction)
+            elapsed_wall = max(0.0, time.time() - q_read_ts)
+            qctrl = self.get_ctrl("queueCtrl")
+            queue_removed = isinstance(qctrl, dict) and str(qtype) not in qctrl
+            rem = 0.0 if (err_code == "1010" or queue_removed) else max(0.0, remain_sec - applied_reduction - elapsed_wall)
 
-            # الخطوة 4: التقاط الذيل بالتسريع المجاني بعد التقليص إذا بلغ حد التسريع المجاني
-            free_ok = False
-            if rem <= free_sec and err_code != "1010":
+            # إذا اكتمل الطابور بالكامل بأدوات التسريع وحدها (decreaseTime >= lefttime)، لا نرسل mode "0" إطلاقاً لمنع خطأ 1010
+            if rem <= 0.0 or err_code == "1010":
+                self.log(f"🎉 تم إنهاء ترقية {b_name} بالكامل عبر أدوات التسريع!")
+                self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index, iid=q_iid)
+                return True, applied_reduction, "تم إنهاء الترقية بالتسريع بنجاح"
+
+            # إذا تبقى أقل من 2.5 ثانية فقط، ننتظر اكتماله الطبيعي لحظياً بدلاً من مخاطرة سباق الشبكة (1010)
+            if rem <= 2.5:
+                await asyncio.sleep(rem + 0.3)
+                self.log(f"🎉 تم إنهاء ترقية {b_name} بالكامل عبر أدوات التسريع!")
+                self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index, iid=q_iid)
+                return True, applied_reduction, "تم إنهاء الترقية بالتسريع بنجاح"
+
+            # الخطوة 4: التقاط الذيل بالتسريع المجاني فقط عندما يكون الطابور قائماً فعلاً وضمن حد الـ VIP المجاني
+            if rem <= free_sec:
                 resp_f2 = await self.safe_query("1003", "2", {
                     "qtype": str(qtype),
                     "mode": "0",
                     "items": [],
                     "decreaseTime": "0",
                 }, min_delay=0.5, max_delay=0.9)
-                free_ok = resp_f2 and str(resp_f2.get("err", "-1")) in ("0", "1010")
+                if resp_f2 and str(resp_f2.get("err", "-1")) in ("0", "1010"):
+                    self.log(f"🎉 تم إنهاء ترقية {b_name} بالكامل عبر التسريع المجمع والمجاني!")
+                    self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index, iid=q_iid)
+                    return True, applied_reduction, "تم إنهاء الترقية بالتسريع بنجاح"
 
-            if err_code == "1010" or (rem <= free_sec and free_ok) or rem <= 0:
-                self.log(f"🎉 تم إنهاء ترقية {b_name} بالكامل عبر التسريع المجمع والمجاني!")
-                self.sync_in_memory_completed_queue(qtype, bid, target_lv, index=q_index)
-                return True, total_reduction, "تم إنهاء الترقية بالتسريع بنجاح"
-            else:
-                # تقليص جزئي: استهلاك المتاح وتحديث queueCtrl بالوقت المتبقي الفعلي
-                self.log(f"⏳ [Building] استهلاك المتاح من أدوات التسريع لـ {b_name} (المتبقي الجديد: {format_duration(rem)}) والتوقف لعدم كفاية الرصيد.")
-                if str(qtype) in self.active_queues:
-                    self.active_queues[str(qtype)]["remain_time"] = rem
-                qctrl = self.get_ctrl("queueCtrl")
-                if isinstance(qctrl, dict) and str(qtype) in qctrl and isinstance(qctrl[str(qtype)], dict):
-                    qctrl[str(qtype)]["starttime"] = time.time()
-                    qctrl[str(qtype)]["totaltime"] = max(1, int(rem))
-                    qctrl[str(qtype)]["ottime"] = max(1, int(rem))
-                return False, total_reduction, "استهلاك المتاح من أدوات التسريع والتوقف لعدم كفاية الرصيد"
+            # تقليص جزئي: استهلاك المتاح وتحديث queueCtrl بالوقت المتبقي الفعلي
+            self.log(f"⏳ [Building] استهلاك المتاح من أدوات التسريع لـ {b_name} (المتبقي الجديد: {format_duration(rem)}) والتوقف لعدم كفاية الرصيد.")
+            if str(qtype) in self.active_queues:
+                self.active_queues[str(qtype)]["remain_time"] = rem
+            if isinstance(qctrl, dict) and str(qtype) in qctrl and isinstance(qctrl[str(qtype)], dict):
+                qctrl[str(qtype)]["starttime"] = time.time()
+                qctrl[str(qtype)]["totaltime"] = max(1, int(rem))
+                qctrl[str(qtype)]["ottime"] = max(1, int(rem))
+            return False, applied_reduction, "استهلاك المتاح من أدوات التسريع والتوقف لعدم كفاية الرصيد"
 
         self.log(f"⚠️ [Building] رفض السيرفر طلب التسريع لـ {b_name} (كود خطأ: {err_code})")
         return False, 0, f"فشل أمر التسريع (كود: {err_code})"
@@ -1572,6 +1728,85 @@ class BuildingTask(BaseTask):
         _collect("101", target_castle_lv)
         return prereqs | getattr(self, "upgraded_prereq_bids", set())
 
+    def _explain_castle_block_reason(self, target_clv: int) -> str:
+        """تشخيص سبب توقف حلقة ترقية القلعة من الذاكرة الحية بصفر استعلامات شبكية (0-Network Read-Only)"""
+        reasons: List[str] = []
+        blist = self._get_city_buildings()
+        castle_inst = self.get_castle_instance()
+        if not castle_inst:
+            return "بيانات القلعة (101) غير موجودة في cityCtrl.blist"
+
+        curr_clv = int(castle_inst.get("lv", 0) or 0)
+        if str(castle_inst.get("state", "0")) == "2":
+            return f"القلعة نفسها على حالة ترقية نشطة (state=2 | Lv.{curr_clv})"
+
+        # 1. فحص مستوى المملكة
+        req_klv = self._get_required_kingdom_level(target_clv)
+        if req_klv > 0:
+            curr_klv = self._get_kingdom_level()
+            if curr_klv > 0 and curr_klv < req_klv:
+                reasons.append(f"مستوى المملكة ({curr_klv}) < المطلوب ({req_klv})")
+
+        # 2. تتبع فروع المتطلبات لمعرفة أي مبنى موقوف ولماذا
+        visited: Set[Tuple[str, int]] = set()
+
+        def _inspect(bid: str, req_lv: int, depth: int):
+            if depth > 8 or (bid, req_lv) in visited:
+                return
+            visited.add((bid, req_lv))
+            b_str = str(bid)
+            b_name = BUILDING_INFO.get(b_str, {}).get("name_ar", f"مبنى #{b_str}")
+            insts = [
+                b.get("binfo", {}) for b in blist
+                if isinstance(b, dict) and isinstance(b.get("binfo"), dict) and str(b.get("binfo", {}).get("bid", "")) == b_str
+            ]
+            if not insts:
+                return
+            curr_lv = max((int(b.get("lv", 0) or 0) for b in insts), default=0)
+            if curr_lv >= req_lv:
+                return
+
+            if any(str(b.get("state", "0")) == "2" for b in insts):
+                reasons.append(f"{b_name} (Lv.{curr_lv}/{req_lv}) في حالة state=2 (قيد الترقية بالذاكرة)")
+                return
+            if any(str(q.get("bid")) == b_str for q in self.active_queues.values()):
+                reasons.append(f"{b_name} (Lv.{curr_lv}/{req_lv}) قيد الترقية في طابور نشط")
+                return
+            is_busy, busy_desc = self.is_building_busy_with_activity(b_str)
+            if is_busy:
+                reasons.append(f"{b_name} (Lv.{curr_lv}/{req_lv}) مشغول بـ {busy_desc}")
+                return
+
+            next_lv = curr_lv + 1
+            cfg = get_building_level_config(b_str, next_lv)
+            pre = cfg.get("preCond", {})
+            if b_str == "101" and not pre:
+                pre = {"102": curr_lv}
+                if next_lv >= 41:
+                    pre["301"] = curr_lv
+            for p_bid, p_lv in pre.items():
+                if str(p_bid) == "101":
+                    if curr_clv < int(p_lv):
+                        reasons.append(f"{b_name} Lv.{next_lv} يتطلب قلعة Lv.{p_lv} (الحالي: Lv.{curr_clv})")
+                else:
+                    _inspect(str(p_bid), int(p_lv), depth + 1)
+
+        _inspect("101", target_clv, 0)
+
+        # 3. إذا استوفيت كل المتطلبات، نفحص أدوات وأوسمة ترقية القلعة نفسها
+        if not reasons:
+            cfg = get_building_level_config("101", target_clv)
+            bag = self.get_ctrl("backpackCtrl") or {}
+            for iid_str, req_cnt in {**cfg.get("costWEs", {}), **cfg.get("costTools", {})}.items():
+                if int(req_cnt) > 0:
+                    item_val = bag.get(str(iid_str), 0)
+                    curr_cnt = int(item_val.get("count", 0)) if isinstance(item_val, dict) else int(item_val or 0)
+                    if curr_cnt < int(req_cnt):
+                        it_title = "وسام الحرب (301101)" if str(iid_str) == "301101" else f"أداة #{iid_str}"
+                        reasons.append(f"نقص {it_title} للقلعة Lv.{target_clv} ({curr_cnt}/{req_cnt})")
+
+        return " | ".join(dict.fromkeys(reasons)) if reasons else f"لا توجد متطلبات جاهزة للقلعة Lv.{target_clv}"
+
     # ════════════════════════════════════════════════════════════════
     #  دورة التنفيذ الرئيسية (Main Run Loop)
     # ════════════════════════════════════════════════════════════════
@@ -1585,7 +1820,7 @@ class BuildingTask(BaseTask):
         max_target_castle_lv = int(cfg.get("max_castle_level", 130) or 130)
 
         self.speedup_count = 0
-        self.max_speedups_per_run = 5
+        self.max_speedups_per_run = 10
         speedup_exhausted = False
         actions_taken: List[str] = []
 
@@ -1652,12 +1887,13 @@ class BuildingTask(BaseTask):
         # ── 4. حلقة ترقية القلعة وشجرة المتطلبات المتداخلة (R1 & R2) ──
         if do_castle and castle_lv < max_target_castle_lv:
             castle_loop_passes = 0
-            max_castle_passes = 10
+            max_castle_passes = max(10, self.max_speedups_per_run + 5)
 
             while castle_loop_passes < max_castle_passes and free_slots > 0:
                 castle_loop_passes += 1
                 curr_clv = self._get_castle_level()
                 if curr_clv >= max_target_castle_lv:
+                    self.log(f"🏁 [Building] توقف حلقة القلعة: بلغت القلعة المستوى المستهدف (Lv.{curr_clv}/{max_target_castle_lv}).")
                     break
 
                 target_clv = min(curr_clv + 1, max_target_castle_lv)
@@ -1675,7 +1911,8 @@ class BuildingTask(BaseTask):
                             "depth": 0,
                         }]
                     else:
-                        # شجرة المتطلبات مقفلة (بانتظار بناء حالي، أو مستوى مملكة، أو نقص موارد/أدوات)
+                        block_reason = self._explain_castle_block_reason(target_clv)
+                        self.log(f"🛑 [Building] توقف حلقة القلعة (الهدف Lv.{target_clv}): {block_reason}")
                         break
 
                 upgraded_in_pass = 0
@@ -1710,6 +1947,9 @@ class BuildingTask(BaseTask):
                                 actions_taken.append(f"⚡ تسريع: {cand_name}")
                             else:
                                 speedup_exhausted = True
+                                self.log(f"⏸️ [Building] توقف التسريع بعد {cand_name}: {r_msg}")
+                        elif do_speedup and self.speedup_count >= self.max_speedups_per_run:
+                            self.log(f"🛑 [Building] بلغت المهمة الحد الأقصى للتسريع في هذه الدورة ({self.speedup_count}/{self.max_speedups_per_run}) — إبقاء {cand_name} قيد الترقية الطبيعية.")
                         # فاصل زمني بشري عشوائي بين المرشحين المتتاليين في شجرة المتطلبات
                         await asyncio.sleep(random.uniform(0.5, 0.9))
                     else:
@@ -1721,9 +1961,14 @@ class BuildingTask(BaseTask):
                             break
 
                 if upgraded_in_pass == 0 or free_slots <= 0:
+                    if upgraded_in_pass == 0:
+                        self.log(f"🛑 [Building] توقف حلقة القلعة في الجولة {castle_loop_passes}: لم تنجح أي ترقية من المرشحين ({len(candidates)}).")
                     break
 
                 await asyncio.sleep(random.uniform(0.5, 0.9))
+
+            if castle_loop_passes >= max_castle_passes and free_slots > 0:
+                self.log(f"🛑 [Building] توقف حلقة القلعة: بلوغ الحد الأقصى للجولات ({castle_loop_passes}/{max_castle_passes}).")
 
         # ── 5. حلقة المباني الداعمة والمعسكرات (R3: Fallback & Supportive Buildings) ──
         active_queues = await self.refresh_active_queues()
