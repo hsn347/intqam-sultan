@@ -116,6 +116,220 @@ class ArenaTask(BaseTask):
         eligible.sort(reverse=True)
         return [item[-1] for item in eligible[:max(0, max_heroes)]]
 
+    def _get_arena_all_soldiers(self, mgr: Any, live_mem: Dict[str, Any]) -> Dict[int, int]:
+        """
+        قراءة كامل جيش القلعة القابل للقتال من الذاكرة الحية فقط (0-Network / Read-Only)
+        مطابقاً لـ ArenaTeamSetViewPanel.lua:290 (ARMY_OPTYPE.ALL_ARMY) و armyCtrl.lua:402-412:
+          - الجنود داخل القلعة (armyCtrl.totalArmy) بدون فخاخ حصن الحرب (801-825).
+          - + الجنود المنطلقين حالياً في مسيرات القلعة (local_queues -> from.army).
+        """
+        soldiers_map: Dict[int, int] = {}
+
+        for s in mgr.get_available_soldiers():
+            sid = self._safe_int(s.get("army_id"), 0)
+            cnt = self._safe_int(s.get("count"), 0)
+            if sid > 0 and cnt > 0:
+                soldiers_map[sid] = soldiers_map.get(sid, 0) + cnt
+
+        own_queues: Any = None
+        mem_engine = getattr(self.conn, "memory_engine", None)
+        if mem_engine is not None and hasattr(mem_engine, "get_own_local_queues"):
+            try:
+                own_queues = mem_engine.get_own_local_queues()
+            except Exception:
+                own_queues = None
+        if own_queues is None:
+            own_queues = live_mem.get("local_queues")
+
+        q_list = list(own_queues.values()) if isinstance(own_queues, dict) else (own_queues if isinstance(own_queues, list) else [])
+        for q in q_list:
+            if not isinstance(q, dict):
+                continue
+            from_box = q.get("from")
+            raw_army = from_box.get("army") if isinstance(from_box, dict) else q.get("army")
+            if isinstance(raw_army, list):
+                for item in raw_army:
+                    if not isinstance(item, dict):
+                        continue
+                    sid = self._safe_int(item.get("id") or item.get("armyId"), 0)
+                    num = self._safe_int(item.get("num") or item.get("count"), 0)
+                    if sid > 0 and num > 0 and mgr.is_dispatchable_soldier_id(sid):
+                        soldiers_map[sid] = soldiers_map.get(sid, 0) + num
+            elif isinstance(raw_army, dict):
+                for k_sid, v_num in raw_army.items():
+                    sid = self._safe_int(k_sid, 0)
+                    num = self._safe_int(v_num, 0)
+                    if sid > 0 and num > 0 and mgr.is_dispatchable_soldier_id(sid):
+                        soldiers_map[sid] = soldiers_map.get(sid, 0) + num
+
+        return soldiers_map
+
+    def _build_arena_formation(self, my_arena_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        بناء أقوى تشكيلة للحلبة (دفاع أو هجوم) من الذاكرة الحية فقط (0-Network / Read-Only):
+          - اختيار أقوى الأبطال المؤهلين وفق حالات الحلبة الرسمية (1, 4, 5, 6).
+          - حساب سعة الحلبة الحقيقية (is_arena=True يستثني برج السديم) وتوليد detail_c الرسمي.
+          - ملء 100% من سعة الحلبة بأقوى الجنود من كامل جيش القلعة (ALL_ARMY).
+        """
+        from tasks.march_manager import MarchManagerTask
+        from tasks.march_capacity import calculate_march_capacity
+
+        mgr = MarchManagerTask(self.conn, self.log)
+        live_mem = mgr._get_live_snapshot()
+        saved_army = my_arena_data.get("armyInfo", [])
+        raw_arms = my_arena_data.get("armsInfo")
+        raw_beasts = my_arena_data.get("divineBeastInfo")
+        arms_info = list(raw_arms) if isinstance(raw_arms, list) else []
+        divine_beast_info = list(raw_beasts) if isinstance(raw_beasts, list) else []
+        saved_fc = self._safe_int(my_arena_data.get("fightCapacity"), 0)
+
+        max_heroes = self.get_max_battle_hero_num() if hasattr(self, "get_max_battle_hero_num") else 5
+        selected_hero_ids = self._get_arena_eligible_heroes(max_heroes)
+        hero_info = [{"heroID": hid} for hid in selected_hero_ids]
+
+        cap_res = calculate_march_capacity(live_mem, hero_ids=selected_hero_ids or None, is_arena=True)
+        arena_cap = self._safe_int(cap_res.get("total"), 0)
+
+        all_soldiers_map = self._get_arena_all_soldiers(mgr, live_mem)
+        enriched = []
+        for sid, cnt in all_soldiers_map.items():
+            if sid > 0 and cnt > 0:
+                lv = sid % 100
+                enriched.append((mgr._get_soldier_combat_power(sid, lv), lv, sid, cnt))
+        enriched.sort(reverse=True)
+
+        army_info: List[Dict[str, int]] = []
+        remaining_cap = arena_cap
+        dynamic_army_power = 0.0
+        total_arena_soldiers = 0
+        for unit_pwr, _lv, sid, cnt in enriched:
+            if remaining_cap <= 0:
+                break
+            take = min(cnt, remaining_cap)
+            if take > 0:
+                army_info.append({"id": sid, "num": take})
+                dynamic_army_power += take * unit_pwr
+                total_arena_soldiers += take
+                remaining_cap -= take
+
+        # احتياطي: إذا لم يوجد جنود بالذاكرة لحظياً نستخدم التشكيلة المحفوظة مقصوصة على سعة الحلبة
+        if not army_info and isinstance(saved_army, list) and len(saved_army) > 0:
+            rem_saved = arena_cap if arena_cap > 0 else float("inf")
+            for itm in saved_army:
+                if rem_saved <= 0:
+                    break
+                if isinstance(itm, dict):
+                    sid = self._safe_int(itm.get("id"), 0)
+                    num = self._safe_int(itm.get("num"), 0)
+                    take = int(min(num, rem_saved)) if sid > 0 and num > 0 else 0
+                    if take > 0:
+                        army_info.append({"id": sid, "num": take})
+                        dynamic_army_power += take * mgr._get_soldier_combat_power(sid, sid % 100)
+                        total_arena_soldiers += take
+                        if rem_saved != float("inf"):
+                            rem_saved -= take
+
+        saved_army_power = 0.0
+        if isinstance(saved_army, list):
+            for itm in saved_army:
+                if isinstance(itm, dict):
+                    sid = self._safe_int(itm.get("id"), 0)
+                    num = self._safe_int(itm.get("num"), 0)
+                    saved_army_power += num * mgr._get_soldier_combat_power(sid, sid % 100)
+        heroes_base_fc = max(0.0, float(saved_fc) - saved_army_power)
+        my_dynamic_fc = int(max(saved_fc, dynamic_army_power + heroes_base_fc))
+
+        bd = cap_res.get("breakdown") if isinstance(cap_res.get("breakdown"), dict) else {}
+        bva = bd.get("buff_value_add") if isinstance(bd.get("buff_value_add"), dict) else {}
+        attr_d = bd.get("attr_add") if isinstance(bd.get("attr_add"), dict) else {}
+        base_val = self._safe_int(cap_res.get("base"), 0)
+        base_add = self._safe_int(cap_res.get("add"), 0)
+        hero_add_num = self._safe_int(cap_res.get("hero_total"), 0)
+        detail_c = {
+            "base": base_val,
+            "default": self._safe_int(bd.get("default"), 0),
+            "tech_add": self._safe_int(bd.get("technology_flat"), 0),
+            "buff_value_add": self._safe_int(bva.get("subtotal"), 0),
+            "nebula_tower_add": 0,
+            "attrValue": self._safe_int(attr_d.get("subtotal"), 0),
+            "buff_add": self._safe_int(bd.get("percent_bonus_soldiers"), 0),
+            "heroAddNum": hero_add_num,
+            "godarmsadd": 0,
+            "armyDivineBeastAddCount": 0,
+            "total_add": base_add + hero_add_num,
+            "total": arena_cap,
+        }
+
+        return {
+            "army_info": army_info,
+            "hero_info": hero_info,
+            "selected_hero_ids": selected_hero_ids,
+            "arms_info": arms_info,
+            "divine_beast_info": divine_beast_info,
+            "arena_cap": arena_cap,
+            "total_soldiers": total_arena_soldiers,
+            "my_dynamic_fc": my_dynamic_fc,
+            "detail_c": detail_c,
+        }
+
+    async def _ensure_defend_formation(
+        self,
+        battle_type: int,
+        arena_key: str,
+        arena_name: str,
+        my_arena_data: Dict[str, Any],
+    ) -> tuple[bool, bool, Optional[Dict[str, Any]], int, str]:
+        """
+        التحقق من وجود تشكيلة دفاعية في الحلبة؛ وإن كانت فارغة يشكّل ويعيّن أقوى فيلق دفاعي
+        تلقائياً عبر الأمر الرسمي REQ_ARENA_SET_DEFEND (CMD 2056 / SubCMD 4).
+        يعيد: (is_ready, did_set_defense, formation_or_None, server_fc, error_or_skip_reason)
+        """
+        if self._has_defend_formation(arena_key):
+            return True, False, None, self._safe_int(my_arena_data.get("fightCapacity"), 0), ""
+
+        formation = self._build_arena_formation(my_arena_data)
+        if not formation["army_info"] or formation["arena_cap"] <= 0:
+            self.log(
+                f"ℹ️ لا توجد قوات بالقلعة لتشكيل فيلق دفاعي في {arena_name} — تم التجاوز بأمان (0-Network)."
+            )
+            return False, False, None, 0, "لا توجد قوات بالقلعة لتشكيل فيلق دفاعي في الحلبة"
+
+        self.log(
+            f"🛡️ [الحلبة] لم تُعثر على تشكيلة دفاعية في {arena_name} — تعيين أقوى فيلق دفاعي تلقائياً "
+            f"({formation['total_soldiers']:,}/{formation['arena_cap']:,} جندي | أبطال: {formation['selected_hero_ids']})..."
+        )
+        defend_payload = {
+            "arenaType": battle_type,
+            "armyInfo": formation["army_info"],
+            "heroInfo": formation["hero_info"],
+            "armsInfo": formation["arms_info"],
+            "divineBeastInfo": formation["divine_beast_info"],
+            "detail_c": formation["detail_c"],
+            "bufflist_c": [],
+        }
+        r_def = await self.safe_query(
+            CMD_ARENA_MODULE,
+            REQ_ARENA_SET_DEFEND,
+            defend_payload,
+            min_delay=0.5,
+            max_delay=1.0,
+        )
+        if not r_def or str(r_def.get("err", "0")).strip() not in ("", "0", "Err_None"):
+            err_code = str(r_def.get("err", "unknown")) if isinstance(r_def, dict) else "timeout"
+            self.log(f"⚠️ [الحلبة] تعذر تعيين تشكيلة الدفاع في {arena_name} (كود السيرفر: {err_code}).")
+            return False, False, None, 0, f"فشل تعيين تشكيلة الدفاع ({err_code})"
+
+        rsp_def = r_def.get("data", {}).get("rspdata") if isinstance(r_def.get("data"), dict) else None
+        if not isinstance(rsp_def, dict):
+            rsp_def = r_def.get("rspdata") if isinstance(r_def.get("rspdata"), dict) else {}
+        server_fc = self._safe_int(rsp_def.get("fightCapacity"), formation["my_dynamic_fc"])
+
+        self.log(
+            f"✅ [الحلبة] تم تشكيل وتعيين الفيلق الدفاعي في {arena_name} بنجاح "
+            f"(جنود: {formation['total_soldiers']:,}/{formation['arena_cap']:,} | قوة الدفاع: {server_fc:,})."
+        )
+        return True, True, formation, server_fc, ""
+
     async def run(self) -> TaskResult:
         # ═════════════════════════════════════════════════════════════════════
         # 1. الفحص القبلي من الذاكرة الحية (0-Network Pre-flight Checks)
@@ -174,12 +388,33 @@ class ArenaTask(BaseTask):
                 max_delay=0.8,
             )
             if r_reward and str(r_reward.get("err", "0")) == "0":
-                my_arena_data["rewards"] = []
                 claimed_rank_rewards = True
                 self.log(f"✅ تم استلام جوائز ترتيب {arena_name} بنجاح.")
             else:
                 err_code = str(r_reward.get("err", "unknown")) if r_reward else "timeout"
                 self.log(f"⚠️ تعذر استلام جوائز الحلبة (كود السيرفر: {err_code}).")
+
+        # ═════════════════════════════════════════════════════════════════════
+        # 2.5 التحقق من تشكيلة الدفاع وتعيينها تلقائياً عند الغياب (2056/4)
+        # ═════════════════════════════════════════════════════════════════════
+        def_ready, did_set_defense, prepared_formation, server_def_fc, def_err = await self._ensure_defend_formation(
+            battle_type=battle_type,
+            arena_key=arena_key,
+            arena_name=arena_name,
+            my_arena_data=my_arena_data,
+        )
+        if not def_ready:
+            if claimed_rank_rewards:
+                return TaskResult.ok(
+                    f"تم استلام جوائز ترتيب {arena_name} التراكمية (تخطي التحدي: {def_err})"
+                )
+            return TaskResult.skip(def_err)
+
+        # إعادة قراءة بيانات الحلبة من الذاكرة الحية بعد تحديث LiveMemoryEngine._handle_cmd_2056
+        if did_set_defense:
+            refreshed_ctrl = self.get_ctrl("playerArenaCtrl")
+            if isinstance(refreshed_ctrl, dict) and isinstance(refreshed_ctrl.get(arena_key), dict):
+                my_arena_data = refreshed_ctrl[arena_key]
 
         # ═════════════════════════════════════════════════════════════════════
         # 3. فحص تقدم النشاط اليومي والمحاولات المتبقية (0-Network Pre-flight)
@@ -197,9 +432,14 @@ class ArenaTask(BaseTask):
 
         # في وضع daily فقط نتوقف عند اكتمال 3/3، أما في per_cycle ننفذ تحدياً واحداً كل دورة
         if arena_mode == "daily" and cur_challenges >= TARGET_DAILY_CHALLENGES:
-            if claimed_rank_rewards:
+            if did_set_defense or claimed_rank_rewards:
+                parts = []
+                if did_set_defense:
+                    parts.append(f"تعيين الفيلق الدفاعي في {arena_name}")
+                if claimed_rank_rewards:
+                    parts.append(f"استلام جوائز ترتيب {arena_name} التراكمية")
                 return TaskResult.ok(
-                    f"تم استلام جوائز ترتيب {arena_name} التراكمية (تحديات النشاط اليومي مكتملة {cur_challenges}/{TARGET_DAILY_CHALLENGES})"
+                    f"تم {' و '.join(parts)} (تحديات النشاط اليومي مكتملة {cur_challenges}/{TARGET_DAILY_CHALLENGES})"
                 )
             self.log(
                 f"ℹ️ تم إنجاز تحديات الحلبة بالنشاط اليومي مسبقاً ({cur_challenges}/{TARGET_DAILY_CHALLENGES}) — تم التجاوز بأمان (0-Network)."
@@ -208,103 +448,38 @@ class ArenaTask(BaseTask):
 
         remain_times = int(my_arena_data.get("remainTimes", 0) or 0)
         if remain_times <= 0:
-            if claimed_rank_rewards:
-                return TaskResult.ok(f"تم استلام جوائز ترتيب {arena_name} التراكمية (لا توجد محاولات تحدٍ متبقية اليوم)")
+            if did_set_defense or claimed_rank_rewards:
+                parts = []
+                if did_set_defense:
+                    parts.append(f"تعيين الفيلق الدفاعي في {arena_name}")
+                if claimed_rank_rewards:
+                    parts.append(f"استلام جوائز ترتيب {arena_name} التراكمية")
+                return TaskResult.ok(f"تم {' و '.join(parts)} (لا توجد محاولات تحدٍ متبقية اليوم)")
             self.log(f"ℹ️ لا توجد محاولات تحدٍ مجانية متبقية في {arena_name} اليوم — تم التجاوز بأمان (0-Network).")
             return TaskResult.skip("لا توجد محاولات مجانية متبقية")
 
-
-        # فحص تعيين تشكيلة دفاعية من الذاكرة الحية قبل استعلام الخصوم أو التحدي (ArenaMainViewPanel.lua:252 / خطأ 852004)
-        if not self._has_defend_formation(arena_key):
-            if claimed_rank_rewards:
-                return TaskResult.ok(
-                    f"تم استلام جوائز ترتيب {arena_name} التراكمية (تخطي التحدي: لا توجد تشكيلة دفاعية معينة)"
-                )
-            self.log(
-                f"ℹ️ لا توجد تشكيلة دفاعية معينة في {arena_name} (armyInfo فارغة بالذاكرة الحية) — تم التجاوز بأمان (0-Network)."
-            )
-            return TaskResult.skip("لا توجد تشكيلة دفاعية معينة في الحلبة")
+        # فاصل بشري قصير بعد تعيين الدفاع قبل الانتقال لاستعلام الخصوم وخوض التحديات في نفس الدورة
+        if did_set_defense:
+            await asyncio.sleep(random.uniform(1.5, 2.5))
 
         # ═════════════════════════════════════════════════════════════════════
-        # 3.5 بناء أقوى تشكيلة هجوم ديناميكياً (ملء 100% من سعة الحلبة عبر march_capacity)
+        # 3.5 بناء أقوى تشكيلة هجوم ديناميكياً (ملء 100% من سعة الحلبة عبر ALL_ARMY)
         # ═════════════════════════════════════════════════════════════════════
-        from tasks.march_manager import MarchManagerTask
-        from tasks.march_capacity import get_march_capacity
-
-        mgr = MarchManagerTask(self.conn, self.log)
-        live_mem = mgr._get_live_snapshot()
-        saved_army = my_arena_data.get("armyInfo", [])
-        saved_heroes = my_arena_data.get("heroInfo", [])
-        arms_info = my_arena_data.get("armsInfo", [])
-        divine_beast_info = my_arena_data.get("divineBeastInfo", {})
+        formation = prepared_formation if prepared_formation is not None else self._build_arena_formation(my_arena_data)
+        army_info = formation["army_info"]
+        hero_info = formation["hero_info"]
+        selected_hero_ids = formation["selected_hero_ids"]
+        arms_info = formation["arms_info"]
+        divine_beast_info = formation["divine_beast_info"]
+        arena_cap = formation["arena_cap"]
+        total_arena_soldiers = formation["total_soldiers"]
         arena_group = int(my_arena_data.get("arenaGroup", 1) or 1)
-        saved_fc = int(my_arena_data.get("fightCapacity", 0) or 0)
+        live_fc = self._safe_int(my_arena_data.get("fightCapacity"), 0)
+        my_dynamic_fc = max(formation["my_dynamic_fc"], server_def_fc, live_fc)
 
-        # اختيار أقوى الأبطال المؤهلين للحلبة من الذاكرة الحية وفق حالات الحلبة الرسمية (1, 4, 5, 6)
-        # لا يُرسل أي بطل ميت(2) أو مأسور(3) أو مرابط(7) لمنع خطأ 856008 نهائياً
-        max_heroes = self.get_max_battle_hero_num() if hasattr(self, "get_max_battle_hero_num") else 5
-        selected_hero_ids = self._get_arena_eligible_heroes(max_heroes)
-        hero_info = [{"heroID": hid} for hid in selected_hero_ids]
-
-        # حساب سعة الحلبة الحقيقية (is_arena=True يستثني برج السديم مطابقاً للعبة)
-        arena_cap = int(get_march_capacity(live_mem, hero_ids=selected_hero_ids or None, is_arena=True) or 0)
-
-        # ملء 100% من سعة الحلبة بأقوى الجنود المتاحين في القلعة تنازلياً حسب القوة
-        avail_soldiers = mgr.get_available_soldiers()
-        enriched = []
-        for s in avail_soldiers:
-            sid = int(s.get("army_id") or 0)
-            cnt = int(s.get("count") or 0)
-            lv = int(s.get("level") or 1)
-            if sid > 0 and cnt > 0:
-                enriched.append((mgr._get_soldier_combat_power(sid, lv), lv, sid, cnt))
-        enriched.sort(reverse=True)
-
-        army_info: List[Dict[str, int]] = []
-        remaining_cap = arena_cap
-        dynamic_army_power = 0.0
-        total_arena_soldiers = 0
-        for unit_pwr, _lv, sid, cnt in enriched:
-            if remaining_cap <= 0:
-                break
-            take = min(cnt, remaining_cap)
-            if take > 0:
-                army_info.append({"id": sid, "num": take})
-                dynamic_army_power += take * unit_pwr
-                total_arena_soldiers += take
-                remaining_cap -= take
-
-        # احتياطي: إذا لم يوجد جنود بالداخل لحظياً نستخدم التشكيلة المحفوظة مقصوصة على سعة الحلبة (ArenaTeamSetViewPanel.lua:488)
         if not army_info:
-            if isinstance(saved_army, list) and len(saved_army) > 0:
-                rem_saved = arena_cap if arena_cap > 0 else float("inf")
-                for itm in saved_army:
-                    if rem_saved <= 0:
-                        break
-                    if isinstance(itm, dict):
-                        sid = int(itm.get("id") or 0)
-                        num = int(itm.get("num") or 0)
-                        take = int(min(num, rem_saved)) if sid > 0 and num > 0 else 0
-                        if take > 0:
-                            army_info.append({"id": sid, "num": take})
-                            dynamic_army_power += take * mgr._get_soldier_combat_power(sid, sid % 100)
-                            total_arena_soldiers += take
-                            if rem_saved != float("inf"):
-                                rem_saved -= take
-            if not army_info:
-                self.log("ℹ️ لا توجد قوات متاحة ولا تشكيلة حلبة محفوظة — تم التجاوز بأمان.")
-                return TaskResult.skip("لا توجد قوات لتشكيل جيش الحلبة")
-
-        # تقدير قوتنا الجديدة (my_dynamic_fc) على نفس مقياس fightCapacity الرسمي في الحلبة
-        saved_army_power = 0.0
-        if isinstance(saved_army, list):
-            for itm in saved_army:
-                if isinstance(itm, dict):
-                    sid = int(itm.get("id") or 0)
-                    num = int(itm.get("num") or 0)
-                    saved_army_power += num * mgr._get_soldier_combat_power(sid, sid % 100)
-        heroes_base_fc = max(0.0, float(saved_fc) - saved_army_power)
-        my_dynamic_fc = int(max(saved_fc, dynamic_army_power + heroes_base_fc))
+            self.log("ℹ️ لا توجد قوات متاحة ولا تشكيلة حلبة محفوظة — تم التجاوز بأمان.")
+            return TaskResult.skip("لا توجد قوات لتشكيل جيش الحلبة")
 
         self.log(
             f"🛡️ [الحلبة] تجهيز أقوى تشكيلة هجوم: {total_arena_soldiers:,}/{arena_cap:,} جندي "
@@ -364,7 +539,6 @@ class ArenaTask(BaseTask):
                 return weakest
             return None
 
-        initial_challenges = cur_challenges
         max_battles_this_cycle = 1 if arena_mode == "per_cycle" else max(0, TARGET_DAILY_CHALLENGES - cur_challenges)
         battles_attempted_this_cycle = 0
 
@@ -461,19 +635,8 @@ class ArenaTask(BaseTask):
             new_enemies = fight_rsp.get("enemyInfo", [])
 
             remain_times = int(server_remain) if server_remain is not None else max(0, remain_times - 1)
-            my_arena_data["remainTimes"] = remain_times
-            if b_win and new_rank:
-                my_arena_data["myRank"] = new_rank
-
             battles_attempted_this_cycle += 1
             cur_challenges += 1
-            # مزامنة آمنة غير قابلة للمضاعفة مع NOTIFY_EVERYDAY_TASK (55)
-            cur_ev_ctrl = self.get_ctrl("everydayTaskCtrl") or self.get_ctrl("everydayTask")
-            if isinstance(cur_ev_ctrl, dict):
-                ev_map = cur_ev_ctrl.setdefault("eventInfo", {})
-                if isinstance(ev_map, dict):
-                    expected_c = min(TARGET_DAILY_CHALLENGES, initial_challenges + battles_attempted_this_cycle)
-                    ev_map["30"] = max(int(ev_map.get("30", 0) or 0), expected_c)
 
             if not b_win:
                 defeated_stop = True
@@ -496,12 +659,18 @@ class ArenaTask(BaseTask):
                 await asyncio.sleep(random.uniform(2.0, 3.5))
 
         if success_battles > 0:
+            def_note = " (مع تعيين الدفاع تلقائياً)" if did_set_defense else ""
             stop_note = " (توقف بعد رصد هزيمة)" if defeated_stop else ""
             return TaskResult.ok(
-                f"تم الفوز في {success_battles} تحديات بـ {arena_name}{stop_note} ({cur_challenges}/{TARGET_DAILY_CHALLENGES})"
+                f"تم الفوز في {success_battles} تحديات بـ {arena_name}{def_note}{stop_note} ({cur_challenges}/{TARGET_DAILY_CHALLENGES})"
             )
-        if claimed_rank_rewards:
-            return TaskResult.ok(f"تم استلام جوائز ترتيب {arena_name} التراكمية وتخطي التحديات بأمان")
+        if did_set_defense or claimed_rank_rewards:
+            parts = []
+            if did_set_defense:
+                parts.append(f"تعيين الفيلق الدفاعي في {arena_name}")
+            if claimed_rank_rewards:
+                parts.append(f"استلام جوائز ترتيب {arena_name} التراكمية")
+            return TaskResult.ok(f"تم {' و '.join(parts)} وتخطي التحديات بأمان")
         if defeated_stop:
             return TaskResult.skip("تم إيقاف وتخطي مهمة الحلبة فوراً بعد رصد هزيمة في التحدي الأول")
         return TaskResult.skip("لم يتم تنفيذ أي تحديات في الحلبة (لا يوجد خصم قابل للهزيمة حسابياً)")

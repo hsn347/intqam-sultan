@@ -1,11 +1,13 @@
 [Unit]
 Description=Intqam-Sultan Bot FastAPI Service
-After=network.target
+After=network.target sultan-engine.service
+Wants=sultan-engine.service
 
 [Service]
 Type=simple
 User=root
 WorkingDirectory=/var/www/intqam-sultan
+EnvironmentFile=-/var/www/intqam-sultan/.internal_secret
 ExecStart=/var/www/intqam-sultan/venv/bin/python api_server.py --host 127.0.0.1 --port 8765
 Restart=always
 RestartSec=5
@@ -13,6 +15,7 @@ StandardOutput=journal
 StandardError=journal
 Environment=PYTHONUNBUFFERED=1
 Environment=PORT=8765
+Environment=ENGINE_URL=http://127.0.0.1:8766
 Environment=CORS_ORIGINS=*
 LimitNOFILE=65535
 

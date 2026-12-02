@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Search, Shield, Trash2, Edit, Ban, CheckCircle, Clock, X,
   Layers, Calendar, Plus, Minus, AlertTriangle, Users,
-  Infinity, RotateCcw, UserCheck, CheckCheck, RefreshCw, Activity, ShieldCheck, MoreHorizontal,
+  Infinity, RotateCcw, UserCheck, CheckCheck, RefreshCw, Activity, ShieldCheck, MoreHorizontal, Package,
 } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { AdminLayout } from '../components/layout/AdminLayout'
@@ -13,12 +13,16 @@ import {
   useApproveCastle, useRejectCastle
 } from '../hooks/useUsers'
 import { useCastles, useDeleteCastle } from '../hooks/useCastles'
-import { useQueryClient } from '@tanstack/react-query'
-import { updateAdminSubscription, banAdminUser, approveAdminUser, approveAllPendingAdminUsers } from '../lib/botApi'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  updateAdminSubscription, banAdminUser, approveAdminUser, approveAllPendingAdminUsers,
+  fetchPackages, fetchAdminUserSubscriptions, addAdminUserSubscription,
+  updateAdminUserSubscription, deleteAdminUserSubscription, getLocalizedPkgName,
+} from '../lib/botApi'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuth'
 import { AdminLiveProcessesView } from './AdminLiveProcesses'
-import type { User, Subscription, Castle } from '../types'
+import type { User, Subscription, Castle, UserSubscriptionSlot } from '../types'
 import toast from 'react-hot-toast'
 
 export const isSuperAdminUser = (u?: Partial<User> | null) => {
@@ -294,50 +298,51 @@ function QuickChips({ options, value, onSelect, color = 'emerald' }: {
   )
 }
 
-// Modal 1: Edit User Subscription & Status
+// Modal 1: Edit User Subscription Wallet & Status
 function EditUserModal({ user, onClose }: { user: User; onClose: () => void }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const qc = useQueryClient()
   const [saving, setSaving] = useState(false)
   const isPendingApproval = user.subscription?.status === 'pending_approval'
-  const [castles, setCastles] = useState<number>(
-    isPendingApproval ? 10 : Number(user.subscription?.max_castles_allowed ?? 1)
-  )
   const [isBanned, setIsBanned] = useState<boolean>(Boolean(user.is_banned))
 
-  const now = new Date()
-  const currentExp = user.subscription?.expires_at ? new Date(user.subscription.expires_at) : null
-  const isCurrentValid = currentExp && currentExp.getTime() > now.getTime()
-  const initialBase = isCurrentValid ? currentExp : (isPendingApproval ? new Date(now.getTime() + 3 * 86400000) : now)
+  const { data: packages = [] } = useQuery({
+    queryKey: ['packages_active'],
+    queryFn: () => fetchPackages(false),
+    staleTime: 30_000,
+  })
 
-  // targetDate starts from current valid expiration date, or from now if expired
-  const [targetDate, setTargetDate] = useState<Date>(initialBase)
+  const { data: wallet = [], refetch: refetchWallet } = useQuery<UserSubscriptionSlot[]>({
+    queryKey: ['admin_user_subs', user.uid],
+    queryFn: () => fetchAdminUserSubscriptions(user.uid),
+    initialData: user.subscriptions,
+  })
 
-  const isZero = targetDate.getTime() <= now.getTime()
-  const daysRemaining = isZero ? 0 : Math.ceil((targetDate.getTime() - now.getTime()) / 86400000)
+  const [newPkgId, setNewPkgId] = useState<string>('')
+  const [newSlots, setNewSlots] = useState<number>(5)
+  const [newDays, setNewDays] = useState<number>(30)
 
-  // Handlers for adding duration onto current target
-  const addDays = (numDays: number) => {
-    setTargetDate(prev => {
-      // If currently zeroed or expired, start adding from today
-      const base = prev.getTime() > now.getTime() ? prev : now
-      return new Date(base.getTime() + numDays * 86400000)
-    })
-  }
+  useEffect(() => {
+    if (!newPkgId && packages.length > 0) {
+      setNewPkgId(packages[0].id)
+    }
+  }, [packages, newPkgId])
 
-  const handleReset = () => {
-    setTargetDate(now)
+  const invalidateAll = () => {
+    qc.invalidateQueries({ queryKey: ['admin_users'] })
+    qc.invalidateQueries({ queryKey: ['admin_stats'] })
+    qc.invalidateQueries({ queryKey: ['admin_users_castles'] })
+    qc.invalidateQueries({ queryKey: ['admin_user_subs', user.uid] })
+    qc.invalidateQueries({ queryKey: ['castles', user.uid] })
+    qc.invalidateQueries({ queryKey: ['castles'] })
   }
 
   const handleDirectApprove = async () => {
     setSaving(true)
     try {
       await approveAdminUser(user.uid, 3, 10)
-      qc.invalidateQueries({ queryKey: ['admin_users'] })
-      qc.invalidateQueries({ queryKey: ['admin_stats'] })
-      qc.invalidateQueries({ queryKey: ['admin_users_castles'] })
-      qc.invalidateQueries({ queryKey: ['castles', user.uid] })
-      qc.invalidateQueries({ queryKey: ['castles'] })
+      invalidateAll()
+      await refetchWallet()
       toast.success(t('admin.quickApproveSuccess', { name: user.username || user.email }))
       onClose()
     } catch {
@@ -347,31 +352,82 @@ function EditUserModal({ user, onClose }: { user: User; onClose: () => void }) {
     }
   }
 
-  const handleSave = async () => {
+  const handleAddPackageSub = async () => {
+    const pkgId = newPkgId || packages[0]?.id
+    if (!pkgId) return
     setSaving(true)
     try {
-      const isZeroed = targetDate.getTime() <= now.getTime()
-      const finalDays = isZeroed ? 0 : daysRemaining
-      const finalStatus = isZeroed ? 'expired' : 'active'
-      const finalExpiresAt = isZeroed ? now.toISOString() : targetDate.toISOString()
-
-      await updateAdminSubscription(user.uid, {
-        plan_id: `${castles}_castles_${finalDays}d`,
-        plan_name: isZeroed ? `${castles} حساب (منتهي)` : `${castles} حساب (${finalDays} يوم)`,
-        subscription_status: finalStatus,
-        expires_at: finalExpiresAt,
-        max_castles_allowed: castles,
+      await addAdminUserSubscription(user.uid, {
+        package_id: pkgId,
+        max_castles: Math.max(1, newSlots),
+        days: Math.max(1, newDays),
       })
+      invalidateAll()
+      await refetchWallet()
+      toast.success(t('admin.packages.walletAdded'))
+    } catch (err: any) {
+      toast.error(err?.message || t('common.error'))
+    } finally {
+      setSaving(false)
+    }
+  }
 
-      if (isBanned !== user.is_banned) {
-        await banAdminUser(user.uid, { is_banned: isBanned })
-      }
+  const handleExtendSub = async (sub: UserSubscriptionSlot, extraDays: number) => {
+    setSaving(true)
+    try {
+      const base = sub.is_valid && sub.expires_at ? new Date(sub.expires_at) : new Date()
+      const nextDate = new Date(Math.max(base.getTime(), Date.now()) + extraDays * 86400000)
+      await updateAdminUserSubscription(user.uid, sub.id, {
+        expires_at: nextDate.toISOString(),
+        status: 'active',
+      })
+      invalidateAll()
+      await refetchWallet()
+      toast.success(t('admin.modals.saveSuccess'))
+    } catch (err: any) {
+      toast.error(err?.message || t('common.error'))
+    } finally {
+      setSaving(false)
+    }
+  }
 
-      qc.invalidateQueries({ queryKey: ['admin_users'] })
-      qc.invalidateQueries({ queryKey: ['admin_stats'] })
-      qc.invalidateQueries({ queryKey: ['admin_users_castles'] })
-      qc.invalidateQueries({ queryKey: ['castles', user.uid] })
-      qc.invalidateQueries({ queryKey: ['castles'] })
+  const handleChangeSubSlots = async (sub: UserSubscriptionSlot, delta: number) => {
+    const nextMax = Math.max(1, sub.max_castles + delta)
+    setSaving(true)
+    try {
+      await updateAdminUserSubscription(user.uid, sub.id, { max_castles: nextMax })
+      invalidateAll()
+      await refetchWallet()
+    } catch (err: any) {
+      toast.error(err?.message || t('common.error'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDeleteSub = async (sub: UserSubscriptionSlot) => {
+    setSaving(true)
+    try {
+      await deleteAdminUserSubscription(user.uid, sub.id)
+      invalidateAll()
+      await refetchWallet()
+      toast.success(t('admin.packages.walletDeleted'))
+    } catch (err: any) {
+      toast.error(err?.message || t('common.error'))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveBan = async () => {
+    if (isBanned === user.is_banned) {
+      onClose()
+      return
+    }
+    setSaving(true)
+    try {
+      await banAdminUser(user.uid, { is_banned: isBanned })
+      invalidateAll()
       toast.success(t('admin.modals.saveSuccess'))
       onClose()
     } catch {
@@ -389,7 +445,7 @@ function EditUserModal({ user, onClose }: { user: User; onClose: () => void }) {
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 16 }}
         transition={{ duration: 0.15 }}
-        className="z-10 relative bg-white dark:bg-[#0c1410] shadow-2xl my-auto border border-gray-200 dark:border-white/10 rounded-2xl w-full max-w-sm sm:max-w-md overflow-hidden text-gray-900 dark:text-gray-100 admin-modal"
+        className="z-10 relative bg-white dark:bg-[#0c1410] shadow-2xl my-auto border border-gray-200 dark:border-white/10 rounded-2xl w-full max-w-md sm:max-w-lg max-h-[90vh] overflow-y-auto text-gray-900 dark:text-gray-100 admin-modal"
         onClick={e => e.stopPropagation()}
       >
         <div className="bg-emerald-500 w-full h-1" />
@@ -443,100 +499,214 @@ function EditUserModal({ user, onClose }: { user: User; onClose: () => void }) {
             </div>
           )}
 
-          {/* Section 1: Castles Quota */}
-          <div className="space-y-2.5 bg-gray-50 dark:bg-white/[0.03] p-3 sm:p-3.5 border border-gray-200 dark:border-white/8 rounded-xl">
+          {/* Section 1: Current Package Wallet */}
+          <div className="space-y-2.5 bg-gray-50 dark:bg-white/[0.03] p-3 border border-gray-200 dark:border-white/8 rounded-xl">
             <div className="flex justify-between items-center text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-gray-700 dark:text-gray-300">
-                <Layers size={14} className="text-primary-600 dark:text-primary-400" />
-                <span>{t('admin.modals.allowedQuota')}</span>
+              <div className="flex items-center gap-1.5 font-bold text-gray-700 dark:text-gray-200">
+                <Package size={14} className="text-emerald-500" />
+                <span>{t('admin.packages.userWalletTitle')}</span>
               </div>
-              <div className="flex flex-wrap items-center gap-2 font-mono text-slate-500 dark:text-slate-400 text-xs">
-                <span>({t('admin.modals.actualExisting', { count: user.subscription?.current_castles_count ?? 0 })})</span>
-                {(user.subscription?.running_castles_count ?? 0) > 0 && (
-                  <span className="bg-emerald-500/10 px-1.5 py-0.5 border border-emerald-500/25 rounded font-sans font-bold text-[10px] text-emerald-600 dark:text-emerald-400">
-                    {t('admin.table.runningCount', { count: user.subscription?.running_castles_count ?? 0 })}
-                  </span>
-                )}
+              <span className="text-[11px] text-slate-500 dark:text-gray-400">
+                {wallet.filter(w => w.is_valid).length} {t('admin.packages.activePackagesCount')}
+              </span>
+            </div>
+
+            {wallet.length === 0 ? (
+              <div className="text-center py-3 text-xs text-slate-500 dark:text-gray-400">
+                {t('admin.packages.emptyWallet')}
               </div>
-            </div>
-            <div className="flex justify-center py-0.5">
-              <Stepper value={castles} onChange={setCastles} max={500} color="primary" unit="" />
-            </div>
-            <QuickChips
-              options={[{label:'1',value:1},{label:'3',value:3},{label:'5',value:5},{label:'10',value:10},{label:'20',value:20}]}
-              value={castles}
-              onSelect={setCastles}
-              color="primary"
-            />
+            ) : (
+              <div className="space-y-2 max-h-52 overflow-y-auto">
+                {wallet.map(sub => {
+                  const exp = sub.expires_at ? new Date(sub.expires_at) : null
+                  return (
+                    <div
+                      key={sub.id}
+                      className={`p-2.5 rounded-xl border bg-white dark:bg-black/25 space-y-2 ${
+                        sub.is_valid
+                          ? 'border-slate-200 dark:border-white/10'
+                          : 'border-rose-200/80 dark:border-rose-500/25 opacity-75'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: sub.package_color }} />
+                          <span className="font-bold text-xs truncate">{getLocalizedPkgName(sub, i18n.language)}</span>
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                            sub.is_valid
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                          }`}>
+                            {sub.is_valid ? `${sub.days_remaining} ${t('common.days')}` : t('dashboard.expiredBadge')}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSub(sub)}
+                          disabled={saving}
+                          className="p-1 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                          title={t('common.delete')}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-slate-500 dark:text-gray-400">{t('admin.packages.slotsLabel')}:</span>
+                          <button
+                            type="button"
+                            disabled={saving || sub.max_castles <= 1}
+                            onClick={() => handleChangeSubSlots(sub, -1)}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-white/10 flex items-center justify-center cursor-pointer disabled:opacity-30"
+                          >
+                            <Minus size={11} />
+                          </button>
+                          <span className="font-mono font-bold px-1">
+                            {sub.used_castles}/{sub.max_castles}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleChangeSubSlots(sub, 1)}
+                            className="w-5 h-5 rounded bg-slate-100 dark:bg-white/10 flex items-center justify-center cursor-pointer"
+                          >
+                            <Plus size={11} />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-[10px] text-slate-400 me-1">{formatDate(exp)}</span>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleExtendSub(sub, 7)}
+                            className="px-2 py-0.5 rounded-md bg-primary-500/15 text-primary-700 dark:text-primary-300 font-bold cursor-pointer"
+                          >
+                            +7{t('common.daysShort', 'ي')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleExtendSub(sub, 30)}
+                            className="px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold cursor-pointer"
+                          >
+                            +30{t('common.daysShort', 'ي')}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
 
-          {/* Section 2: Subscription Duration (فقط زر شهر وزر أسبوع وزر تصفير مع عرض فوري) */}
-          <div className="space-y-3.5 bg-gray-50 dark:bg-white/[0.03] p-3.5 sm:p-4 border border-gray-200 dark:border-white/8 rounded-xl">
-            <div className="flex items-center gap-1.5 font-semibold text-gray-700 dark:text-gray-300 text-xs">
-              <Calendar size={14} className="text-emerald-600 dark:text-emerald-400" />
-              <span>{t('admin.modals.subDuration')}</span>
-            </div>
-
-            {/* Live Instant Expiry & Days Display with Editable Date Picker */}
-            <div className={`p-3 sm:p-3.5 rounded-xl border ${
-              isZero
-                ? 'bg-rose-50/80 dark:bg-rose-950/20 border-rose-200 dark:border-rose-500/30'
-                : 'bg-emerald-50/80 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-500/30'
-            }`}>
-              <div className="flex justify-between items-center gap-2 text-xs">
-                <span className="font-semibold text-slate-700 dark:text-slate-300 shrink-0">{t('admin.modals.expiryDate')}</span>
-                <input
-                  type="date"
-                  value={toYMD(targetDate)}
-                  onChange={e => {
-                    const [y, m, d] = e.target.value.split('-').map(Number)
-                    if (y && m && d) {
-                      setTargetDate(new Date(y, m - 1, d, 23, 59, 59))
-                    }
-                  }}
-                  className="bg-white dark:bg-black/40 px-2.5 py-1 border border-slate-300 dark:border-white/15 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 font-mono font-bold text-slate-900 dark:text-white text-xs cursor-pointer [color-scheme:light] dark:[color-scheme:dark]"
-                />
-              </div>
-              <div className="flex justify-between items-center mt-2 pt-2 border-slate-200/60 dark:border-white/5 border-t text-xs">
-                <span className="font-medium text-slate-600 dark:text-slate-400">{t('admin.modals.daysRemaining')}</span>
-                <span className={`font-bold text-sm ${isZero ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                  {isZero ? t('admin.modals.expiredNow') : `${daysRemaining} ${t('common.days')}`}
+          {/* Requested Packages Summary (Calm clickable chips that pre-fill the add form below) */}
+          {user.requested_packages_summary && user.requested_packages_summary.length > 0 && (
+            <div className="space-y-1.5 bg-slate-50/80 dark:bg-white/[0.025] p-2.5 border border-dashed border-slate-200 dark:border-white/10 rounded-xl">
+              <div className="flex justify-between items-center gap-2 text-[11px]">
+                <span className="font-semibold text-slate-600 dark:text-gray-300">
+                  {t('admin.packages.requestedLabel')}
+                </span>
+                <span className="text-[10px] text-slate-400 dark:text-gray-500">
+                  {t('admin.packages.clickToFillHint')}
                 </span>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                {user.requested_packages_summary.map(rp => (
+                  <button
+                    key={rp.package_id}
+                    type="button"
+                    onClick={() => {
+                      setNewPkgId(rp.package_id)
+                      setNewSlots(rp.count)
+                    }}
+                    className="inline-flex items-center gap-1.5 bg-white dark:bg-white/[0.05] hover:bg-slate-100 dark:hover:bg-white/10 px-2.5 py-1 border border-slate-200 dark:border-white/10 rounded-lg text-[11px] text-slate-700 dark:text-gray-200 transition-colors cursor-pointer"
+                  >
+                    <span className="rounded-full w-2 h-2 shrink-0" style={{ backgroundColor: rp.color }} />
+                    <span className="font-medium">{getLocalizedPkgName(rp, i18n.language)}</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">×{rp.count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Section 2: Add Package to User Wallet */}
+          <div className="space-y-2.5 bg-emerald-50/50 dark:bg-emerald-950/15 p-3 border border-emerald-200/70 dark:border-emerald-500/25 rounded-xl">
+            <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300 text-xs">
+              <Plus size={14} />
+              <span>{t('admin.packages.addToWallet')}</span>
             </div>
 
-            {/* Duration Action Buttons: + شهر | + أسبوع | تصفير */}
-            <div className="gap-2 grid grid-cols-3 pt-0.5">
-              <button
-                type="button"
-                onClick={() => addDays(30)}
-                className="flex justify-center items-center gap-1.5 bg-emerald-600 shadow-xs px-2 py-2.5 rounded-xl font-bold text-white text-xs active:scale-95 cursor-pointer"
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <select
+                value={newPkgId}
+                onChange={e => setNewPkgId(e.target.value)}
+                className="sm:col-span-3 px-2.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-black/40 border border-slate-200 dark:border-white/15"
               >
-                <Plus size={14} />
-                <span>{t('admin.modals.addMonth')}</span>
-              </button>
+                {packages.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {getLocalizedPkgName(p, i18n.language)} ({p.allowed_tasks.length} {t('admin.packages.tasksUnit')})
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center justify-between gap-1 bg-white dark:bg-black/30 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-white/10">
+                <span className="text-[11px] text-slate-500">{t('admin.packages.slotsLabel')}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={newSlots}
+                  onChange={e => setNewSlots(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                  className="w-14 text-center font-mono font-bold text-xs bg-transparent focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-1 bg-white dark:bg-black/30 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-white/10">
+                <span className="text-[11px] text-slate-500">{t('common.days')}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={newDays}
+                  onChange={e => setNewDays(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                  className="w-14 text-center font-mono font-bold text-xs bg-transparent focus:outline-none"
+                />
+              </div>
 
               <button
                 type="button"
-                onClick={() => addDays(7)}
-                className="flex justify-center items-center gap-1.5 bg-primary-600 shadow-xs px-2 py-2.5 rounded-xl font-bold text-white text-xs active:scale-95 cursor-pointer"
+                disabled={saving || packages.length === 0}
+                onClick={handleAddPackageSub}
+                className="flex items-center justify-center gap-1 bg-emerald-600 text-white rounded-xl py-2 px-3 text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 <Plus size={14} />
-                <span>{t('admin.modals.addWeek')}</span>
+                <span>{t('admin.packages.grantBtn')}</span>
               </button>
+            </div>
 
-              <button
-                type="button"
-                onClick={handleReset}
-                className="flex justify-center items-center gap-1.5 bg-gray-100 dark:bg-white/5 px-2 py-2.5 border border-gray-200 dark:border-white/10 rounded-xl font-bold text-gray-700 dark:text-gray-300 text-xs active:scale-95 cursor-pointer"
-              >
-                <RotateCcw size={13} />
-                <span>{t('admin.modals.reset')}</span>
-              </button>
+            <div className="flex flex-wrap gap-1.5">
+              {[3, 7, 15, 30, 90, 365].map(d => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setNewDays(d)}
+                  className={`px-2 py-0.5 rounded-lg text-[11px] font-bold cursor-pointer ${
+                    newDays === d
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-white/5 text-slate-600 dark:text-gray-300 border border-slate-200 dark:border-white/10'
+                  }`}
+                >
+                  {d} {t('common.days')}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Section 3: Ban Account Action Button (حظر الحساب) */}
+          {/* Section 3: Ban Account Action Button */}
           <div className="pt-0.5">
             <button
               type="button"
@@ -566,18 +736,20 @@ function EditUserModal({ user, onClose }: { user: User; onClose: () => void }) {
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-3 border border-gray-200 dark:border-white/10 rounded-xl font-semibold text-gray-700 dark:text-gray-300 text-sm cursor-pointer"
+              className="flex-1 py-2.5 border border-gray-200 dark:border-white/10 rounded-xl font-semibold text-gray-700 dark:text-gray-300 text-sm cursor-pointer"
             >
-              {t('common.cancel')}
+              {t('common.close')}
             </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={saving}
-              className="flex-1 bg-emerald-600 disabled:opacity-50 shadow-sm py-3 rounded-xl font-bold text-white text-sm active:scale-[0.98] cursor-pointer"
-            >
-              {saving ? t('common.loading') : t('common.save')}
-            </button>
+            {isBanned !== user.is_banned && (
+              <button
+                type="button"
+                onClick={handleSaveBan}
+                disabled={saving}
+                className="flex-1 bg-emerald-600 disabled:opacity-50 shadow-sm py-2.5 rounded-xl font-bold text-white text-sm cursor-pointer"
+              >
+                {saving ? t('common.loading') : t('common.save')}
+              </button>
+            )}
           </div>
         </div>
       </motion.div>
@@ -726,7 +898,7 @@ function UserCastlesModal({ user, onClose }: { user: User; onClose: () => void }
 
 // Main Admin Page
 export function AdminPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { firebaseUser, user, isAdmin, isSuperAdmin, loading: authLoading } = useAuth()
   const location = useLocation()
   const isLiveTab = location.pathname.startsWith('/admin/live-processes')
@@ -1135,6 +1307,23 @@ export function AdminPage() {
                                   {u.username || '—'}
                                 </div>
                                 <div className="font-mono text-slate-500 dark:text-slate-400 text-xs truncate">{u.email}</div>
+                                {u.requested_packages_summary && u.requested_packages_summary.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1 mt-1">
+                                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                                      {t('admin.packages.requestedLabel')}:
+                                    </span>
+                                    {u.requested_packages_summary.map(rp => (
+                                      <span
+                                        key={rp.package_id}
+                                        className="inline-flex items-center gap-1 bg-slate-100/80 dark:bg-white/[0.04] px-1.5 py-0.5 border border-slate-200/70 dark:border-white/10 rounded-md text-[10px] text-slate-600 dark:text-slate-300"
+                                      >
+                                        <span className="rounded-full w-1.5 h-1.5 shrink-0" style={{ backgroundColor: rp.color }} />
+                                        <span>{getLocalizedPkgName(rp, i18n.language)}</span>
+                                        <span className="font-mono font-bold text-slate-800 dark:text-white">×{rp.count}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -1234,6 +1423,24 @@ export function AdminPage() {
                           <UserStatusBadge meta={meta} compact t={t} />
                         </div>
                       </div>
+
+                      {u.requested_packages_summary && u.requested_packages_summary.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                            {t('admin.packages.requestedLabel')}:
+                          </span>
+                          {u.requested_packages_summary.map(rp => (
+                            <span
+                              key={rp.package_id}
+                              className="inline-flex items-center gap-1 bg-slate-100/80 dark:bg-white/[0.04] px-2 py-0.5 border border-slate-200/70 dark:border-white/10 rounded-md text-[10px] text-slate-600 dark:text-slate-300"
+                            >
+                              <span className="rounded-full w-1.5 h-1.5 shrink-0" style={{ backgroundColor: rp.color }} />
+                              <span>{getLocalizedPkgName(rp, i18n.language)}</span>
+                              <span className="font-mono font-bold text-slate-800 dark:text-white">×{rp.count}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Metrics Pill Grid */}
                       <div className="gap-2.5 grid grid-cols-2 bg-slate-50 dark:bg-black/30 p-2.5 border border-slate-100 dark:border-white/5 rounded-xl text-xs">

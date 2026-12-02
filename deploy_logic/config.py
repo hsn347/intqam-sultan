@@ -87,6 +87,8 @@ EXCLUDE_EXACT_FILES: Set[str] = {
     "exclude_history.db",
     "session_cache.json",
     ".env",
+    ".internal_secret",
+    ".frontend_src_hash",
     "auto_resume.json",
     "deploy_config.json",
     "sniffer_log.txt",
@@ -113,9 +115,11 @@ class DeployConfig:
     ssh_key_path: str = ""
     remote_dir: str = "/var/www/intqam-sultan"
     service_name: str = "sultan-bot.service"
+    engine_service_name: str = "sultan-engine.service"
     nginx_conf_name: str = "nginx-sultan.conf"
     domain_name: str = "sultan.ibraabot.online"
     api_port: int = 8765
+    engine_port: int = 8766
     internal_api_secret: str = ""
 
 
@@ -149,9 +153,11 @@ def load_deploy_config(config_path: str = DEFAULT_CONFIG_PATH, validate_target: 
         ssh_key_path=str(_pick("SULTAN_SSH_KEY", "ssh_key_path", "")).strip(),
         remote_dir=str(_pick("SULTAN_DEPLOY_DIR", "remote_dir", "/var/www/intqam-sultan")).strip().rstrip("/") or "/var/www/intqam-sultan",
         service_name=str(_pick("SULTAN_SERVICE_NAME", "service_name", "sultan-bot.service")).strip(),
+        engine_service_name=str(_pick("SULTAN_ENGINE_SERVICE_NAME", "engine_service_name", "sultan-engine.service")).strip(),
         nginx_conf_name=str(_pick("SULTAN_NGINX_CONF", "nginx_conf_name", "nginx-sultan.conf")).strip(),
         domain_name=str(_pick("SULTAN_DOMAIN", "domain_name", "sultan.ibraabot.online")).strip() or "sultan.ibraabot.online",
         api_port=int(_pick("SULTAN_API_PORT", "api_port", 8765) or 8765),
+        engine_port=int(_pick("SULTAN_ENGINE_PORT", "engine_port", 8766) or 8766),
         internal_api_secret=str(_pick("SULTAN_INTERNAL_TOKEN", "internal_api_secret", "") or os.environ.get("INTERNAL_API_SECRET", "")).strip(),
     )
 
@@ -274,12 +280,68 @@ def deploy_unlock(client, cfg: DeployConfig) -> str:
     return resp
 
 
-def stop_service_cleanly(client, cfg: DeployConfig) -> str:
-    """إيقاف خدمة المشروع فقط بأمان دون المساس بأي عمليات لمشاريع أخرى."""
-    proc_pattern = shlex.quote(f"{cfg.remote_dir}/api_server.py")
+def ensure_remote_internal_secret(client, cfg: DeployConfig) -> str:
+    """ضمان وجود ملف .internal_secret (chmod 600) مشترك بين sultan-engine و sultan-bot على السيرفر."""
+    sec_file = shlex.quote(f"{cfg.remote_dir}/.internal_secret")
+    cmd = (
+        f"if [ ! -s {sec_file} ]; then "
+        f"printf 'INTERNAL_API_SECRET=%s\\n' \"$(openssl rand -hex 24)\" > {sec_file} && chmod 600 {sec_file}; "
+        f"fi; "
+        f"grep -E '^INTERNAL_API_SECRET=' {sec_file} | head -n1 | cut -d= -f2-"
+    )
+    secret = ssh_run(client, cmd, timeout=15).strip()
+    if secret and not cfg.internal_api_secret:
+        cfg.internal_api_secret = secret
+    return secret or cfg.internal_api_secret
+
+
+def call_engine_api(
+    client,
+    cfg: DeployConfig,
+    method: str,
+    path: str,
+    timeout: int = 25,
+    json_body: Optional[Dict[str, Any]] = None,
+) -> str:
+    """تنفيذ طلب HTTP محلي مباشر على محرك البوتات (127.0.0.1:8766) بترويسة X-Internal-Secret."""
+    secret = cfg.internal_api_secret or ensure_remote_internal_secret(client, cfg)
+    clean_path = path if path.startswith("/") else f"/{path}"
+    url = f"http://127.0.0.1:{cfg.engine_port}{clean_path}"
+    method_flag = "-X POST " if method.upper() == "POST" else ""
+    sec_hdr = f"-H {shlex.quote(f'X-Internal-Secret: {secret}')} " if secret else ""
+    body_flags = ""
+    if json_body is not None:
+        raw_json = json.dumps(json_body, ensure_ascii=False)
+        body_flags = f"-H 'Content-Type: application/json' -d {shlex.quote(raw_json)} "
+    cmd = f"curl -s -m {max(5, timeout - 3)} {method_flag}{sec_hdr}{body_flags}{shlex.quote(url)} || true"
+    return ssh_run(client, cmd, timeout=timeout)
+
+
+def stop_service_cleanly(client, cfg: DeployConfig, include_engine: bool = True) -> str:
+    """إيقاف خدمات المشروع فقط بأمان دون المساس بأي عمليات لمشاريع أخرى."""
+    api_pattern = shlex.quote(f"{cfg.remote_dir}/api_server.py")
     svc = shlex.quote(cfg.service_name)
-    ssh_run(client, f"systemctl stop {svc} || true; pkill -9 -f {proc_pattern} || true; sleep 1", timeout=30)
+    cmds = [f"systemctl stop {svc} || true", f"pkill -9 -f {api_pattern} || true"]
+    if include_engine:
+        eng_svc = shlex.quote(cfg.engine_service_name)
+        eng_pattern = shlex.quote(f"{cfg.remote_dir}/bot_engine.py")
+        cmds.extend([f"systemctl stop {eng_svc} || true", f"pkill -9 -f {eng_pattern} || true"])
+    cmds.append("sleep 1")
+    ssh_run(client, "; ".join(cmds), timeout=35)
     return ssh_run(client, f"systemctl is-active {svc} || true", timeout=15)
+
+
+def wait_for_engine_health(client, cfg: DeployConfig, max_wait_sec: int = 25) -> Tuple[bool, str]:
+    """الانتظار حتى إقلاع محرك البوتات المستقل (sultan-engine.service) بنجاح."""
+    health = ""
+    for sec in range(1, max_wait_sec + 1):
+        time.sleep(1)
+        health = call_engine_api(client, cfg, "GET", "/internal/engine/health", timeout=10)
+        if health and '"ok"' in health:
+            return True, health
+        if sec % 5 == 0:
+            print(f"   ⏳ جاري انتظار إقلاع محرك البوتات... ({sec}/{max_wait_sec}ث)")
+    return False, health
 
 
 def wait_for_api_health(client, cfg: DeployConfig, max_wait_sec: int = 35) -> Tuple[bool, str]:
@@ -295,12 +357,24 @@ def wait_for_api_health(client, cfg: DeployConfig, max_wait_sec: int = 35) -> Tu
     return False, health
 
 
-def restart_service_and_wait(client, cfg: DeployConfig) -> bool:
-    """إعادة تشغيل خدمة systemd لتحميل آخر كود والانتظار حتى الجاهزية."""
-    print(f"\n🔄 إعادة تشغيل الخدمة ({cfg.service_name}) لتحميل آخر كود...")
+def restart_service_and_wait(client, cfg: DeployConfig, include_engine: bool = True) -> bool:
+    """إعادة تشغيل خدمات systemd لتحميل آخر كود والانتظار حتى الجاهزية."""
+    ensure_remote_internal_secret(client, cfg)
     svc = shlex.quote(cfg.service_name)
-    proc_pattern = shlex.quote(f"{cfg.remote_dir}/api_server.py")
-    ssh_run(client, f"systemctl daemon-reload; pkill -9 -f {proc_pattern} 2>/dev/null || true; systemctl restart {svc}; sleep 2", timeout=40)
+    eng_svc = shlex.quote(cfg.engine_service_name)
+    ssh_run(client, "systemctl daemon-reload", timeout=20)
+    if include_engine:
+        print(f"\n🔄 إعادة تشغيل محرك البوتات ({cfg.engine_service_name})...")
+        eng_pattern = shlex.quote(f"{cfg.remote_dir}/bot_engine.py")
+        ssh_run(client, f"systemctl stop {eng_svc} 2>/dev/null || true; pkill -9 -f {eng_pattern} 2>/dev/null || true; systemctl enable {eng_svc} 2>/dev/null || true; systemctl restart {eng_svc}; sleep 1", timeout=40)
+        eng_ok, eng_health = wait_for_engine_health(client, cfg, max_wait_sec=25)
+        print(f"   حالة المحرك ({'OK' if eng_ok else 'WARN'}): {eng_health or 'no response'}")
+        if not eng_ok:
+            return False
+
+    print(f"\n🔄 إعادة تشغيل خادم الـ API ({cfg.service_name})...")
+    api_pattern = shlex.quote(f"{cfg.remote_dir}/api_server.py")
+    ssh_run(client, f"pkill -9 -f {api_pattern} 2>/dev/null || true; systemctl restart {svc}; sleep 1", timeout=40)
     status = ssh_run(client, f"systemctl is-active {svc} || true", timeout=15)
     print(f"   حالة الخدمة: {status}")
     print(f"🔍 انتظار اكتمال إقلاع الخدمة على المنفذ {cfg.api_port}...")

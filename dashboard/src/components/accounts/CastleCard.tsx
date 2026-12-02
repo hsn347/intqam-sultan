@@ -5,11 +5,11 @@ import {
   Zap, Globe, MapPin, Crown, Activity, Lock, ShieldAlert, AlertTriangle, KeyRound,
   Loader2, Shield, Ban
 } from 'lucide-react'
-import { motion } from 'framer-motion'
 import { clsx } from 'clsx'
 import toast from 'react-hot-toast'
 import { ResourceBar } from './ResourceBar'
 import { TaskTabContent } from './TaskTabContent'
+import { CastlePackagesPicker } from './CastlePackagesPicker'
 import { ConfirmStopModal } from './ConfirmStopModal'
 import { CastleAvatar, getCastleSkinSrc, type CastleVisualStatus } from '../common/CastleAvatar'
 import { Castle, BotState } from '../../types'
@@ -25,6 +25,7 @@ export interface CastleCardProps {
   onEdit?: (castle: Castle) => void
   onSetBatchTemplate?: (castleId: string) => void
   isPending?: boolean
+  hasActiveWallet?: boolean
   isExpanded?: boolean
   onToggleExpand?: (id?: string) => void
   isStopAllPending?: boolean
@@ -38,6 +39,7 @@ function CastleCardInner({
   onEdit,
   onSetBatchTemplate,
   isPending,
+  hasActiveWallet,
   isExpanded,
   onToggleExpand,
   isStopAllPending,
@@ -46,22 +48,13 @@ function CastleCardInner({
   const isControlled = typeof isExpanded === 'boolean'
   const [internalExpanded, setInternalExpanded] = useState(false)
   const expanded = isControlled ? isExpanded : internalExpanded
-  const [hasBeenExpanded, setHasBeenExpanded] = useState(false)
-
-  useEffect(() => {
-    if (expanded) setHasBeenExpanded(true)
-  }, [expanded])
 
   const handleToggleExpand = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation()
     if (isControlled) {
       onToggleExpand?.(castle.id)
     } else {
-      setInternalExpanded(prev => {
-        const next = !prev
-        if (next) setHasBeenExpanded(true)
-        return next
-      })
+      setInternalExpanded(prev => !prev)
     }
   }
   const [liveCastle, setLiveCastle] = useState<Castle>(castle)
@@ -232,7 +225,7 @@ function CastleCardInner({
   useEffect(() => {
     if (!isWaitingCycle) return
     setNowTick(Date.now())
-    const timer = setInterval(() => setNowTick(Date.now()), 5000)
+    const timer = setInterval(() => setNowTick(Date.now()), 30000)
     return () => clearInterval(timer)
   }, [isWaitingCycle, nextRunValue])
 
@@ -375,6 +368,7 @@ function CastleCardInner({
     <div
       className={clsx(
         'relative border rounded-2xl overflow-hidden castle-card',
+        expanded && 'castle-card-expanded',
         (isBanned || isExpired) && !isRunningNow
           ? 'castle-card-locked bg-gray-50 dark:bg-gray-900 border-rose-500/40'
           : isDeploying
@@ -469,6 +463,8 @@ function CastleCardInner({
                   [{info.alliance_name.split(' ')[0]}]
                 </span>
               )}
+
+              <CastlePackagesPicker castle={castle} userId={userId} hasActiveWallet={hasActiveWallet} />
 
               {info.vip_level > 0 && (
                 <span className="flex items-center gap-1 bg-amber-500/15 px-1.5 py-0.5 border border-amber-500/35 rounded-md font-bold text-[10px] text-amber-700 dark:text-amber-300 castle-vip-badge">
@@ -640,13 +636,17 @@ function CastleCardInner({
               <span>{t('accounts.lockedExpired')}</span>
             </button>
           ) : isPending || liveState === 'pending' ? (
-            <span
-              onClick={e => e.stopPropagation()}
-              className="flex sm:flex-initial flex-1 justify-center items-center gap-1 bg-amber-50 dark:bg-yellow-500/10 px-3 py-2 sm:py-1.5 border border-amber-300 dark:border-yellow-500/30 rounded-xl sm:rounded-lg font-semibold text-amber-800 dark:text-yellow-400 text-xs cursor-not-allowed"
-            >
-              <Clock size={13} />
-              {t('status.pending')}
-            </span>
+            (castle.packages || []).length === 0 && castle.allowed_tasks !== null ? (
+              <CastlePackagesPicker castle={castle} userId={userId} triggerVariant="pendingBtn" hasActiveWallet={hasActiveWallet} />
+            ) : (
+              <span
+                onClick={e => e.stopPropagation()}
+                className="flex sm:flex-initial flex-1 justify-center items-center gap-1 bg-amber-50 dark:bg-yellow-500/10 px-3 py-2 sm:py-1.5 border border-amber-300 dark:border-yellow-500/30 rounded-xl sm:rounded-lg font-semibold text-amber-800 dark:text-yellow-400 text-xs cursor-not-allowed"
+              >
+                <Clock size={13} />
+                {t('status.pending')}
+              </span>
+            )
           ) : isPasswordError ? (
             <button
               type="button"
@@ -749,13 +749,10 @@ function CastleCardInner({
         <ResourceBar resources={resources} />
       </div>
 
-      {/* ── Expanded Task Settings Accordion (Instant & Fast) ── */}
-      {hasBeenExpanded && (
+      {/* ── Expanded Task Settings Accordion (Cleanly unmounted when collapsed) ── */}
+      {expanded && (
         <div
-          className={clsx(
-            'border-gray-100 dark:border-white/8 border-t w-full castle-expanded-section',
-            expanded ? 'block' : 'hidden'
-          )}
+          className="border-gray-100 dark:border-white/8 border-t w-full castle-expanded-section"
           onClick={e => e.stopPropagation()}
         >
           <div className="space-y-3 sm:space-y-5 bg-white dark:bg-transparent p-2 sm:p-4 md:p-6 w-full">
@@ -769,14 +766,16 @@ function CastleCardInner({
         </div>
       )}
 
-      <ConfirmStopModal
-        isOpen={showStopModal}
-        onClose={() => !isStoppingActive && setShowStopModal(false)}
-        onConfirm={handleConfirmStop}
-        lordName={displayLordName}
-        email={castle.email}
-        isPending={isStoppingActive}
-      />
+      {showStopModal && (
+        <ConfirmStopModal
+          isOpen={showStopModal}
+          onClose={() => !isStoppingActive && setShowStopModal(false)}
+          onConfirm={handleConfirmStop}
+          lordName={displayLordName}
+          email={castle.email}
+          isPending={isStoppingActive}
+        />
+      )}
     </div>
   )
 }

@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ShieldCheck, Globe, RefreshCw, Zap, CheckCircle2,
   XCircle, Server, ChevronDown, ChevronUp,
-  ArrowRightLeft, Check, Sparkles
+  ArrowRightLeft, Check, Sparkles, Ban, RotateCcw
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import {
@@ -27,6 +27,7 @@ export function AdminProxiesPage() {
   const [testingIp, setTestingIp] = useState<string | null>(null)
   const [testResults, setTestResults] = useState<Record<string, { ok: boolean; ping?: number; msg: string }>>(() => ({ ..._persistedTestResults }))
   const [expandedIps, setExpandedIps] = useState<Set<string>>(() => new Set(_persistedExpandedIps))
+  const [selectedIps, setSelectedIps] = useState<Set<string>>(() => new Set())
   const [moveTarget, setMoveTarget] = useState<MoveTarget | null>(null)
   const qc = useQueryClient()
 
@@ -57,11 +58,30 @@ export function AdminProxiesPage() {
   }, [isError, t])
 
   const proxies = data?.proxies_list || []
+  const drainedCount = data?.drained_count ?? proxies.filter(p => p.is_drained).length
+  const activeProxiesCount = data?.active_proxies_count ?? (proxies.length - drainedCount)
   const totalCastles = data?.total_bound_castles || 0
   const totalUsers = data?.total_bound_users || 0
   const residentialCount = data?.residential_count || 0
   const freeCount = data?.free_count || 0
   const serverIp = data?.server_ip || ''
+
+  const toggleSelectIp = (ip: string) => {
+    setSelectedIps(prev => {
+      const next = new Set(prev)
+      if (next.has(ip)) next.delete(ip)
+      else next.add(ip)
+      return next
+    })
+  }
+
+  const activeSelectedIps = proxies
+    .filter(p => !p.is_drained && selectedIps.has(p.ip))
+    .map(p => p.ip)
+  const selectedCastlesCount = proxies
+    .filter(p => !p.is_drained && selectedIps.has(p.ip))
+    .reduce((sum, p) => sum + (p.assigned_castles?.length || 0), 0)
+  const batchWouldDrainAll = activeSelectedIps.length >= activeProxiesCount
 
   const rawFetchedMode = (data?.network_mode || (data?.enabled ? 'residential' : 'direct')) as NetworkMode
   const fetchedMode: NetworkMode = rawFetchedMode === 'socks5' ? 'residential' : rawFetchedMode
@@ -249,7 +269,12 @@ export function AdminProxiesPage() {
           <div className="bg-white dark:bg-[#0c140f] shadow-xs p-4 border border-slate-200/80 dark:border-white/10 rounded-xl">
             <div className="font-medium text-slate-500 dark:text-slate-400 text-xs">{t('admin.proxies.stats.activeIps')}</div>
             <div className="flex flex-wrap items-baseline gap-2 mt-1">
-              <span className="font-mono font-bold text-slate-900 dark:text-white text-xl">{proxies.length}</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white text-xl">{activeProxiesCount}</span>
+              {drainedCount > 0 && (
+                <span className="bg-rose-500/10 px-1.5 py-0.5 border border-rose-500/20 rounded font-bold text-[10px] text-rose-600 dark:text-rose-400">
+                  {t('admin.proxies.manage.drainedCountBadge', { count: drainedCount })}
+                </span>
+              )}
               <span className="text-[11px] text-slate-400">
                 {t('admin.proxies.stats.ipsBreakdown', { residential: residentialCount, free: freeCount })}
               </span>
@@ -324,7 +349,10 @@ export function AdminProxiesPage() {
             proxies={proxies}
             testResults={testResults}
             onClose={() => setMoveTarget(null)}
-            onDone={() => qc.invalidateQueries({ queryKey: ['admin'] })}
+            onDone={() => {
+              setSelectedIps(new Set())
+              qc.invalidateQueries({ queryKey: ['admin'] })
+            }}
           />
         )}
 
@@ -393,6 +421,50 @@ export function AdminProxiesPage() {
           </div>
         )}
 
+        {/* Batch Drain Bar (visible only when >=1 active proxy is selected) */}
+        {!loading && activeSelectedIps.length > 0 && (
+          <div className="flex sm:flex-row flex-col justify-between sm:items-center gap-2 bg-rose-500/10 p-3 border border-rose-500/25 rounded-2xl">
+            <div className="flex flex-wrap items-center gap-2 text-rose-700 dark:text-rose-300 text-xs font-bold">
+              <Ban size={15} className="shrink-0" />
+              <span>
+                {t('admin.proxies.manage.batchSelected', {
+                  proxies: activeSelectedIps.length,
+                  castles: selectedCastlesCount,
+                })}
+              </span>
+              {batchWouldDrainAll && (
+                <span className="font-medium text-[11px] text-amber-700 dark:text-amber-300">
+                  — {t('admin.proxies.manage.mustKeepOne')}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedIps(new Set())}
+                className="px-3 py-1.5 rounded-xl font-semibold text-slate-600 dark:text-slate-300 text-xs cursor-pointer"
+              >
+                {t('admin.proxies.manage.clearSelection')}
+              </button>
+              <button
+                type="button"
+                disabled={batchWouldDrainAll}
+                onClick={() =>
+                  setMoveTarget({
+                    kind: 'drain',
+                    ips: activeSelectedIps,
+                    count: selectedCastlesCount,
+                  })
+                }
+                className="flex items-center gap-1.5 bg-rose-600 disabled:opacity-50 shadow-xs px-3.5 py-1.5 rounded-xl font-bold text-white text-xs cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Ban size={13} />
+                <span>{t('admin.proxies.manage.drainSelectedBtn')}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Proxy Cards Grid */}
         {!loading && (
           <div className="gap-3.5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
@@ -401,29 +473,53 @@ export function AdminProxiesPage() {
               const isTesting = testingIp === p.ip
               const isExpanded = expandedIps.has(p.ip)
               const count = p.assigned_castles?.length || 0
+              const isDrained = Boolean(p.is_drained)
+              const isSelected = !isDrained && selectedIps.has(p.ip)
               const isResidentialCard = p.type === 'residential' || (!p.type && isResidentialMode)
 
               return (
                 <div
                   key={p.ip}
-                  className="flex flex-col justify-between bg-white dark:bg-[#0a110d] shadow-xs p-4 sm:p-5 border border-slate-200/80 dark:border-white/10 rounded-2xl"
+                  className={clsx(
+                    "flex flex-col justify-between shadow-xs p-4 sm:p-5 border rounded-2xl",
+                    isDrained
+                      ? "bg-slate-50/80 dark:bg-[#110c0e] border-rose-500/35 opacity-85"
+                      : isSelected
+                      ? "bg-white dark:bg-[#0a110d] border-rose-500/50 ring-1 ring-rose-500/25"
+                      : "bg-white dark:bg-[#0a110d] border-slate-200/80 dark:border-white/10"
+                  )}
                 >
                   <div>
                     {/* Top IP Header */}
                     <div className="flex justify-between items-center gap-2 mb-2">
-                      <div className="flex items-center gap-1.5 font-mono font-bold text-slate-900 dark:text-white text-sm truncate">
-                        <span>🌐 {p.ip}</span>
+                      <div className="flex items-center gap-2 font-mono font-bold text-slate-900 dark:text-white text-sm truncate">
+                        {!isDrained && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => toggleSelectIp(p.ip)}
+                            aria-label={t('admin.proxies.manage.selectForDrain', { ip: p.ip })}
+                            className="rounded w-4 h-4 accent-rose-600 cursor-pointer shrink-0"
+                          />
+                        )}
+                        <span className="truncate">🌐 {p.ip}</span>
                         <span className="font-normal text-slate-400 text-xs">:{p.port}</span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
-                        <span className={clsx(
-                          "px-1.5 py-0.5 border rounded font-bold text-[10px]",
-                          isResidentialCard
-                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
-                            : "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
-                        )}>
-                          {isResidentialCard ? t('admin.proxies.card.residentialBadge') : t('admin.proxies.card.freeBadge')}
-                        </span>
+                        {isDrained ? (
+                          <span className="bg-rose-500/15 px-1.5 py-0.5 border border-rose-500/30 rounded font-bold text-[10px] text-rose-700 dark:text-rose-300">
+                            {t('admin.proxies.manage.drainedBadge')}
+                          </span>
+                        ) : (
+                          <span className={clsx(
+                            "px-1.5 py-0.5 border rounded font-bold text-[10px]",
+                            isResidentialCard
+                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                              : "bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20"
+                          )}>
+                            {isResidentialCard ? t('admin.proxies.card.residentialBadge') : t('admin.proxies.card.freeBadge')}
+                          </span>
+                        )}
                         <span className="bg-slate-100 dark:bg-white/5 px-2 py-0.5 border border-slate-200/60 dark:border-white/10 rounded-md text-slate-600 dark:text-slate-300 text-xs">
                           {p.country}
                         </span>
@@ -523,12 +619,24 @@ export function AdminProxiesPage() {
                     )}
                   </button>
 
-                  {count > 0 && p.index !== undefined && proxies.length > 1 && (
+                  {isDrained ? (
                     <button
-                      onClick={() => setMoveTarget({ kind: 'drain', fromIndex: p.index as number, fromIp: p.ip, count })}
-                      className="flex justify-center items-center gap-1.5 bg-amber-500/10 shadow-xs mt-2 py-2 border border-amber-500/30 rounded-xl w-full font-bold text-amber-700 dark:text-amber-400 text-xs cursor-pointer"
+                      type="button"
+                      onClick={() => setMoveTarget({ kind: 'restore', ip: p.ip })}
+                      className="flex justify-center items-center gap-1.5 bg-emerald-600 shadow-xs mt-2 py-2 rounded-xl w-full font-bold text-white text-xs cursor-pointer"
                     >
-                      <ArrowRightLeft size={13} />
+                      <RotateCcw size={13} />
+                      <span>{t('admin.proxies.manage.restoreBtn')}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={activeProxiesCount <= 1}
+                      onClick={() => setMoveTarget({ kind: 'drain', ips: [p.ip], count })}
+                      title={activeProxiesCount <= 1 ? t('admin.proxies.manage.mustKeepOne') : undefined}
+                      className="flex justify-center items-center gap-1.5 bg-amber-500/10 disabled:opacity-45 shadow-xs mt-2 py-2 border border-amber-500/30 rounded-xl w-full font-bold text-amber-700 dark:text-amber-400 text-xs cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Ban size={13} />
                       <span>{t('admin.proxies.manage.drainBtn')}</span>
                     </button>
                   )}

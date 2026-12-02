@@ -45,6 +45,10 @@ STAMINA_COST_PER_BATTLE = 5
 # الحد الأدنى لأمان الطاقة المحفوظة في القلعة لمنع تصفير طاقة اللورد
 DEFAULT_MIN_SAFETY_STAMINA = 10
 
+# عدد الدورات (الموجات) المتتالية في تشغيل واحد (1 افتراضياً، وبحد أقصى 5)
+DEFAULT_MAX_ROUNDS = 1
+MAX_ALLOWED_ROUNDS = 5
+
 
 class CommandHallTask(BaseTask):
     """
@@ -76,6 +80,14 @@ class CommandHallTask(BaseTask):
     def mode(self) -> str:
         """نمط التنفيذ: 'daily' (إنجاز شرط النشاط اليومي 3/3 مهام قاعة القيادة ثم التوقف) أو 'full' (إنجاز جميع المهام المتاحة)."""
         return str(self.config.get("mode", "daily")).lower().strip()
+
+    @property
+    def max_rounds(self) -> int:
+        """الحد الأقصى للدورات (الموجات) المتتالية في تشغيل واحد (1..5 في نمط full فقط)."""
+        if self.mode != "full":
+            return DEFAULT_MAX_ROUNDS
+        val = self._safe_int(self.config.get("max_rounds"), DEFAULT_MAX_ROUNDS)
+        return max(DEFAULT_MAX_ROUNDS, min(MAX_ALLOWED_ROUNDS, val))
 
     @property
     def min_safety_stamina(self) -> int:
@@ -268,7 +280,142 @@ class CommandHallTask(BaseTask):
 
         return True, "جاهز للتنفيذ."
 
+    def _has_live_next_wave_tasks(self) -> Tuple[bool, bool]:
+        """فحص الذاكرة الحية فقط (0-Network) للتأكد من نزول مهام جديدة بعد تجديد الموجة."""
+        hall_data = self._get_command_hall_ctrl()
+        if not isinstance(hall_data, dict):
+            return False, False
+
+        has_any = False
+        has_free_claim = False
+        items: List[Dict[str, Any]] = []
+
+        ct = hall_data.get("commonTaskData")
+        if isinstance(ct, list):
+            items.extend(it for it in ct if isinstance(it, dict))
+        elif isinstance(ct, dict):
+            items.extend(it for it in ct.values() if isinstance(it, dict))
+
+        ap = hall_data.get("armyPioneerTaskData")
+        if isinstance(ap, dict) and ap:
+            items.append(ap)
+
+        for it in items:
+            if self._safe_int(it.get("index"), 0) <= 0:
+                continue
+            st = self._safe_int(it.get("statue"), 2)
+            if st == TASK_STATUE_FINISH:
+                has_any = True
+                has_free_claim = True
+            elif st in (TASK_STATUE_PREPARE, TASK_STATUE_READY):
+                has_any = True
+
+        ag = hall_data.get("armyGroupTaskData")
+        if isinstance(ag, dict) and self._safe_int(ag.get("index"), 0) > 0:
+            r_hp = self._safe_int(ag.get("rabelHp"), 1000)
+            h_hp = self._safe_int(ag.get("hurtHp"), 0)
+            st = self._safe_int(ag.get("statue"), 2)
+            if h_hp >= r_hp or st == TASK_STATUE_FINISH:
+                has_any = True
+                has_free_claim = True
+
+        return has_any, has_free_claim
+
     async def run(self) -> TaskResult:
+        """تشغيل مهمة قاعة القيادة (دورة واحدة افتراضياً، أو حتى max_rounds دورات متتالية في نمط full)."""
+        total_rounds = self.max_rounds
+        if total_rounds <= 1:
+            return await self._run_single_round()
+
+        t0_all = time.perf_counter()
+        rounds_executed = 0
+        last_res: Optional[TaskResult] = None
+        all_rewards: List[Dict[str, Any]] = []
+        totals = {
+            "completed_tasks": 0,
+            "completed_hall_upgrades": 0,
+            "completed_snipe": 0,
+            "completed_rescue": 0,
+            "completed_dialogue": 0,
+            "completed_battle": 0,
+            "completed_army_group": 0,
+            "failed_tasks": 0,
+            "stamina_spent": 0,
+        }
+        any_circuit_broken = False
+        last_summary: Dict[str, Any] = {}
+
+        for round_idx in range(1, total_rounds + 1):
+            self.log(f"🔄 [قاعة القيادة] بدء الدورة {round_idx}/{total_rounds}...")
+            res = await self._run_single_round()
+            last_res = res
+
+            if round_idx == 1 and (not res.success or res.skipped):
+                return res
+
+            rounds_executed += 1
+            rdata = res.data if isinstance(res.data, dict) else {}
+            for k in totals:
+                totals[k] += self._safe_int(rdata.get(k), 0)
+            if isinstance(rdata.get("rewards"), list):
+                all_rewards.extend(rdata["rewards"])
+            if rdata.get("circuit_broken"):
+                any_circuit_broken = True
+            if isinstance(rdata.get("summary"), dict):
+                last_summary = rdata["summary"]
+
+            if round_idx >= total_rounds:
+                break
+
+            if any_circuit_broken or not self.conn or not getattr(self.conn, "is_connected", False):
+                break
+            if self._safe_int(rdata.get("completed_army_group"), 0) <= 0:
+                break
+
+            has_next_tasks, has_free_claim = self._has_live_next_wave_tasks()
+            if not has_next_tasks:
+                self.log(
+                    f"🏁 [قاعة القيادة] لا توجد مهام جديدة بعد تجديد الموجة — التوقف عند الدورة {round_idx}/{total_rounds}."
+                )
+                break
+            if not has_free_claim and self.stamina < (STAMINA_COST_PER_BATTLE + self.min_safety_stamina):
+                self.log(
+                    f"🛑 [قاعة القيادة] التوقف قبل الدورة {round_idx + 1}/{total_rounds} للحفاظ على حد أمان الطاقة "
+                    f"({self.stamina} متوفر | المطلوب: {STAMINA_COST_PER_BATTLE + self.min_safety_stamina})."
+                )
+                break
+
+            await asyncio.sleep(random.uniform(2.0, 3.5))
+
+        if rounds_executed <= 1 and last_res is not None:
+            if isinstance(last_res.data, dict):
+                last_res.data["rounds_completed"] = rounds_executed
+                last_res.data["max_rounds"] = total_rounds
+            return last_res
+
+        exec_duration = time.perf_counter() - t0_all
+        breaker_note = " (توقف لانقطاع الاتصال)" if any_circuit_broken else ""
+        msg = (
+            f"تم إنجاز {rounds_executed}/{total_rounds} دورات بقاعة القيادة{breaker_note} "
+            f"(إجمالي المهام: {totals['completed_tasks']} | فيالق غزاة: {totals['completed_army_group']} "
+            f"| ترقيات القاعة: {totals['completed_hall_upgrades']} | استهلاك طاقة: {totals['stamina_spent']} "
+            f"| فاشل: {totals['failed_tasks']})."
+        )
+        return TaskResult.ok(
+            msg,
+            data={
+                **totals,
+                "rounds_completed": rounds_executed,
+                "max_rounds": total_rounds,
+                "circuit_broken": any_circuit_broken,
+                "rewards_count": len(all_rewards),
+                "rewards": all_rewards,
+                "summary": last_summary,
+            },
+            exec_time=exec_duration,
+        )
+
+    async def _run_single_round(self) -> TaskResult:
         """
         تنفيذ دورة محرك مهام قاعة القيادة بالكامل:
         1. استعلام وفحص المهام المتاحة بقاعة القيادة (get_command_hall_tasks).

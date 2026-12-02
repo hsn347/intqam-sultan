@@ -50,6 +50,52 @@ _manager_lock = threading.Lock()
 _lock = _manager_lock
 _proxy_enabled: bool = False  # البداية الافتراضية 'direct' حتى التفعيل من لوحة الأدمن
 _cached_server_ip: Optional[str] = None
+_DRAINED_PROXIES_SETTING_KEY = "drained_proxy_ips"
+
+
+def _proxy_ip(item: Dict[str, Any]) -> str:
+    """استخراج عنوان IP البروكسي بشكل موحّد."""
+    return str(item.get("proxy_address", "") or "").strip()
+
+
+def _url_ip(url: str) -> str:
+    """استخراج عنوان IP من رابط socks5."""
+    if not url:
+        return ""
+    try:
+        return url.split("@")[-1].split(":")[0].strip()
+    except Exception:
+        return ""
+
+
+def _get_drained_ips_locked() -> set:
+    """قراءة قائمة عناوين IP البروكسيات المُخلاة الدائمة من SQLite (system_settings)."""
+    try:
+        from core.database import get_system_setting
+        raw = get_system_setting(_DRAINED_PROXIES_SETTING_KEY, default="[]")
+        parsed = json.loads(raw) if raw else []
+        if isinstance(parsed, list):
+            return {str(ip).strip() for ip in parsed if str(ip).strip()}
+    except Exception as e:
+        log.warning(f"[ProxyMgr] تعذرت قراءة البروكسيات المُخلاة من قاعدة البيانات: {e}")
+    return set()
+
+
+def _save_drained_ips_locked(ips: set) -> bool:
+    """حفظ قائمة عناوين IP البروكسيات المُخلاة في SQLite (محمية عبر النشر وإعادة التشغيل)."""
+    try:
+        from core.database import set_system_setting
+        cleaned = sorted({str(ip).strip() for ip in ips if str(ip).strip()})
+        return bool(set_system_setting(_DRAINED_PROXIES_SETTING_KEY, json.dumps(cleaned, ensure_ascii=False)))
+    except Exception as e:
+        log.warning(f"[ProxyMgr] فشل حفظ البروكسيات المُخلاة في قاعدة البيانات: {e}")
+        return False
+
+
+def get_drained_proxy_ips() -> List[str]:
+    """استرجاع قائمة عناوين IP البروكسيات المُخلاة حالياً."""
+    with _manager_lock:
+        return sorted(_get_drained_ips_locked())
 
 
 def _detect_local_outbound_ip() -> str:
@@ -393,8 +439,9 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
         effective_user_id = (user_id or _resolve_user_id_for_email(clean_email) or "").strip() or None
         proxy_urls = [_format_proxy_url(p) for p in active_proxies]
         valid_urls = {u for u in proxy_urls if u}
+        drained_ips = _get_drained_ips_locked()
 
-        # ── 1. فحص قاعدة البيانات: هل القلعة تمتلك proxy_index محفوظ مسبقاً؟ ──
+        # ── 1. فحص قاعدة البيانات: هل القلعة تمتلك proxy_index محفوظ مسبقاً (وغير مُخلى)؟ ──
         db_proxy_idx: Optional[int] = None
         try:
             from core.database import get_castle_proxy_index
@@ -404,25 +451,37 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
 
         if db_proxy_idx is not None and db_proxy_idx >= 0:
             safe_idx = db_proxy_idx % total_proxies
-            selected_url = _format_proxy_url(active_proxies[safe_idx])
-            if selected_url:
-                c_bindings[clean_email] = selected_url
-                return selected_url
+            cand_ip = _proxy_ip(active_proxies[safe_idx])
+            if cand_ip and cand_ip not in drained_ips:
+                selected_url = _format_proxy_url(active_proxies[safe_idx])
+                if selected_url:
+                    c_bindings[clean_email] = selected_url
+                    return selected_url
+            elif cand_ip in drained_ips:
+                log.info(
+                    f"[ProxyMgr] 🚧 القلعة {clean_email} كانت مرتبطة بالبروكسي المُخلى ({cand_ip}) "
+                    "— جاري إعادة تخصيصها تلقائياً لبروكسي نشط."
+                )
 
         # ── 2. التوافق العكسي: فحص الارتباط المسجل مسبقاً في ملف JSON إن وجد وترقيته لقاعدة البيانات ──
         if clean_email in c_bindings and c_bindings[clean_email] in valid_urls:
             bound_url = c_bindings[clean_email]
-            try:
-                matched_idx = proxy_urls.index(bound_url)
-                from core.database import set_castle_proxy_index
-                set_castle_proxy_index(clean_email, matched_idx)
-            except Exception:
-                pass
-            return bound_url
+            if _url_ip(bound_url) not in drained_ips:
+                try:
+                    matched_idx = proxy_urls.index(bound_url)
+                    from core.database import set_castle_proxy_index
+                    set_castle_proxy_index(clean_email, matched_idx)
+                except Exception:
+                    pass
+                return bound_url
 
-        # ── 3. تخصيص جديد ذكي (Anti-Affinity + Least-Loaded): فصل قلاع نفس المستخدم على بروكسيات مختلفة ──
-        valid_indices = [i for i in range(total_proxies) if proxy_urls[i]]
+        # ── 3. تخصيص جديد ذكي (Anti-Affinity + Least-Loaded): فصل قلاع نفس المستخدم على بروكسيات نشطة فقط ──
+        valid_indices = [
+            i for i in range(total_proxies)
+            if proxy_urls[i] and _proxy_ip(active_proxies[i]) not in drained_ips
+        ]
         if not valid_indices:
+            log.error("[ProxyMgr] 🛑 جميع البروكسيات في الباقة النشطة مُخلاة أو غير صالحة — تم إيقاف التخصيص لمنع التسريب!")
             return None
 
         counts: Dict[int, int] = {i: 0 for i in range(total_proxies)}
@@ -617,7 +676,7 @@ def _bind_emails_locked(emails: List[str], url: str, user_id: Optional[str] = No
     _save_bindings()
 
 
-def _validated_target_locked(proxy_index: Any) -> tuple:
+def _validated_target_locked(proxy_index: Any, allow_drained: bool = False) -> tuple:
     """يتحقق من فهرس البروكسي الهدف. يرجع (idx, url, host, total) أو (None, None, msg, total)."""
     active = get_active_proxies()
     total = len(active)
@@ -632,7 +691,10 @@ def _validated_target_locked(proxy_index: Any) -> tuple:
     url = _format_proxy_url(active[idx])
     if not url:
         return None, None, "بيانات البروكسي المختار غير مكتملة", total
-    return idx, url, str(active[idx].get("proxy_address", "")), total
+    host = _proxy_ip(active[idx])
+    if not allow_drained and host in _get_drained_ips_locked():
+        return None, None, f"البروكسي ({host}) مُخلى ومعطّل حالياً — أعد تفعيله أولاً قبل النقل إليه", total
+    return idx, url, host, total
 
 
 def assign_castle_to_proxy(email: str, proxy_index: Any) -> Dict[str, Any]:
@@ -671,54 +733,185 @@ def assign_user_to_proxy(user_id: str, proxy_index: Any) -> Dict[str, Any]:
     return {"ok": True, "moved": len(emails), "emails": emails, "proxy_index": idx, "ip": host_or_msg}
 
 
-def drain_proxy(proxy_index: Any) -> Dict[str, Any]:
-    """إخلاء بروكسي: نقل كل قلاعه لبقية البروكسيات بتوزيع متوازن (قلاع المستخدم الواحد تبقى معاً)."""
+def drain_proxies(
+    proxy_ips: Optional[List[str]] = None,
+    proxy_indices: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
+    """
+    إخلاء وتعطيل دائم لبروكسي واحد أو عدة بروكسيات دفعة واحدة بهوية الـ IP:
+      - يحفظ الـ IPs المُخلاة في system_settings (تبقى محمية عبر النشر وإعادة التشغيل وتجديد البروكسيات).
+      - يمنع إخلاء آخر بروكسي نشط متبقٍ.
+      - ينقل قلاع البروكسيات المُخلاة مرة واحدة مباشرةً إلى البروكسيات النشطة غير المُخلاة (Anti-Affinity + Least-Loaded).
+      - يدعم إخلاء بروكسي فارغ (0 قلاع) لقفله ومنع توزيع أي قلاع إليه.
+    """
     with _manager_lock:
-        src, _url, src_host_or_msg, total = _validated_target_locked(proxy_index)
-        if src is None:
-            return {"ok": False, "msg": src_host_or_msg}
-        if total < 2:
-            return {"ok": False, "msg": "لا يوجد بروكسي بديل للنقل إليه"}
+        active = get_active_proxies()
+        total = len(active)
+        if total == 0:
+            return {"ok": False, "msg": "لا توجد بروكسيات في الباقة النشطة"}
+
+        ip_to_indices: Dict[str, List[int]] = {}
+        for i, p in enumerate(active):
+            host = _proxy_ip(p)
+            if host:
+                ip_to_indices.setdefault(host, []).append(i)
+
+        target_ips: set = set()
+        target_indices: set = set()
+
+        for raw_idx in (proxy_indices or []):
+            idx, _url, host_or_msg, _t = _validated_target_locked(raw_idx, allow_drained=True)
+            if idx is None:
+                return {"ok": False, "msg": host_or_msg}
+            target_ips.add(host_or_msg)
+            target_indices.update(ip_to_indices.get(host_or_msg, [idx]))
+
+        for raw_ip in (proxy_ips or []):
+            clean_ip = str(raw_ip or "").strip()
+            if not clean_ip:
+                continue
+            if clean_ip not in ip_to_indices:
+                return {"ok": False, "msg": f"البروكسي ({clean_ip}) غير موجود في الباقة النشطة"}
+            target_ips.add(clean_ip)
+            target_indices.update(ip_to_indices[clean_ip])
+
+        if not target_ips:
+            return {"ok": False, "msg": "يجب تحديد بروكسي واحد على الأقل للإخلاء"}
+
+        drained_ips = _get_drained_ips_locked()
+        proposed_drained = drained_ips | target_ips
+        candidates = [
+            i for i in range(total)
+            if _format_proxy_url(active[i]) and _proxy_ip(active[i]) not in proposed_drained
+        ]
+        if not candidates:
+            return {"ok": False, "msg": "لا يمكن إخلاء كل البروكسيات — يجب بقاء بروكسي واحد نشط على الأقل"}
+
+        # حفظ الـ IPs المُخلاة في SQLite فوراً قبل النقل (حتى لو كانت القلاع = 0)
+        if not _save_drained_ips_locked(proposed_drained):
+            return {"ok": False, "msg": "فشل حفظ حالة الإخلاء في قاعدة البيانات"}
 
         from core.database import (
-            get_castles_by_proxy_index, get_all_castle_proxy_counts, set_castles_proxy_index_bulk,
+            get_castles_by_proxy_index,
+            get_all_castle_proxy_counts,
+            get_user_proxy_counts,
+            set_castles_proxy_index_bulk,
         )
-        castles = get_castles_by_proxy_index(src, total)
-        if not castles:
-            return {"ok": True, "moved": 0, "emails": [], "targets": {}}
 
-        from core.database import get_user_proxy_counts
-        active = get_active_proxies()
-        counts = get_all_castle_proxy_counts(total)
-        candidates = [i for i in range(total) if i != src and _format_proxy_url(active[i])]
-        if not candidates:
-            return {"ok": False, "msg": "لا يوجد بروكسي بديل صالح"}
+        castles: List[Dict[str, Any]] = []
+        seen_emails: set = set()
+        for src in sorted(target_indices):
+            for c in get_castles_by_proxy_index(src, total):
+                em = (c.get("email") or "").strip().lower()
+                if em and em not in seen_emails:
+                    seen_emails.add(em)
+                    castles.append({"email": em, "user_id": (c.get("user_id") or "").strip(), "src": src})
 
-        user_counts_cache: Dict[str, Dict[int, int]] = {}
+        _load_bindings()
+        pool_key = "free" if get_network_mode() == "free" else "residential"
+        c_b = _castle_bindings.setdefault(pool_key, {})
+        u_b = _user_bindings.setdefault(pool_key, {})
+
+        # تنظيف أي ربط قديم لـ user_bindings يشير إلى بروكسي مُخلى
+        drained_urls = {_format_proxy_url(active[i]) for i in target_indices}
+        bindings_dirty = False
+        for uid_k in [k for k, v in u_b.items() if v in drained_urls]:
+            del u_b[uid_k]
+            bindings_dirty = True
+
         targets: Dict[str, int] = {}
         moved_emails: List[str] = []
-        for c in castles:
-            em = c["email"]
-            uid = (c.get("user_id") or "").strip()
-            if uid:
-                if uid not in user_counts_cache:
-                    user_counts_cache[uid] = get_user_proxy_counts(uid, total)
-                u_cnt = user_counts_cache[uid]
-                dst = min(candidates, key=lambda i: (u_cnt.get(i, 0), counts.get(i, 0)))
-                u_cnt[src] = max(0, u_cnt.get(src, 0) - 1)
-                u_cnt[dst] = u_cnt.get(dst, 0) + 1
-            else:
-                dst = min(candidates, key=lambda i: counts.get(i, 0))
+        if castles:
+            counts = get_all_castle_proxy_counts(total)
+            user_counts_cache: Dict[str, Dict[int, int]] = {}
+            by_dst: Dict[int, List[str]] = {}
 
-            set_castles_proxy_index_bulk([em], dst)
-            counts[src] = max(0, counts.get(src, 0) - 1)
-            counts[dst] = counts.get(dst, 0) + 1
-            _bind_emails_locked([em], _format_proxy_url(active[dst]) or "")
-            host = str(active[dst].get("proxy_address", dst))
-            targets[host] = targets.get(host, 0) + 1
-            moved_emails.append(em)
-    log.info(f"[ProxyMgr] 🚧 [يدوي] إخلاء البروكسي [{src}] ({src_host_or_msg}): نقل {len(moved_emails)} قلعة → {targets}")
-    return {"ok": True, "moved": len(moved_emails), "emails": moved_emails, "targets": targets}
+            for c in castles:
+                em = c["email"]
+                uid = c["user_id"]
+                src = c["src"]
+                if uid:
+                    if uid not in user_counts_cache:
+                        user_counts_cache[uid] = get_user_proxy_counts(uid, total)
+                    u_cnt = user_counts_cache[uid]
+                    dst = min(candidates, key=lambda i: (u_cnt.get(i, 0), counts.get(i, 0)))
+                    u_cnt[src] = max(0, u_cnt.get(src, 0) - 1)
+                    u_cnt[dst] = u_cnt.get(dst, 0) + 1
+                else:
+                    dst = min(candidates, key=lambda i: counts.get(i, 0))
+
+                counts[src] = max(0, counts.get(src, 0) - 1)
+                counts[dst] = counts.get(dst, 0) + 1
+                by_dst.setdefault(dst, []).append(em)
+                dst_url = _format_proxy_url(active[dst]) or ""
+                c_b[em] = dst_url
+                bindings_dirty = True
+                host = _proxy_ip(active[dst]) or str(dst)
+                targets[host] = targets.get(host, 0) + 1
+                moved_emails.append(em)
+
+            for dst_idx, em_list in by_dst.items():
+                set_castles_proxy_index_bulk(em_list, dst_idx)
+
+        # تنظيف أي ارتباطات قديمة/يتيمة في c_b ما زالت تشير إلى بروكسي مُخلى
+        for em_k in [k for k, v in c_b.items() if v in drained_urls]:
+            del c_b[em_k]
+            bindings_dirty = True
+
+        if bindings_dirty:
+            _save_bindings()
+
+    drained_list = sorted(target_ips)
+    log.info(f"[ProxyMgr] 🚧 [يدوي] إخلاء وتعطيل {drained_list}: نقل {len(moved_emails)} قلعة → {targets}")
+    return {
+        "ok": True,
+        "moved": len(moved_emails),
+        "emails": moved_emails,
+        "targets": targets,
+        "drained_ips": drained_list,
+    }
+
+
+def drain_proxy(proxy_index: Any) -> Dict[str, Any]:
+    """إخلاء وتعطيل بروكسي واحد (غلاف متوافق عكسياً فوق drain_proxies)."""
+    return drain_proxies(proxy_indices=[proxy_index])
+
+
+def restore_proxy(proxy_ip: Optional[str] = None, proxy_index: Optional[Any] = None) -> Dict[str, Any]:
+    """إعادة تفعيل بروكسي مُخلى بأمر صريح من الأدمن (يفتحه للاستخدام المستقبلي دون تحريك القلاع الحالية)."""
+    with _manager_lock:
+        target_ip = str(proxy_ip or "").strip()
+        if not target_ip and proxy_index is not None:
+            idx, _url, host_or_msg, _t = _validated_target_locked(proxy_index, allow_drained=True)
+            if idx is None:
+                return {"ok": False, "msg": host_or_msg}
+            target_ip = host_or_msg
+        if not target_ip:
+            return {"ok": False, "msg": "يجب تحديد عنوان البروكسي لإعادة تفعيله"}
+
+        drained_ips = _get_drained_ips_locked()
+        if target_ip not in drained_ips:
+            return {
+                "ok": True,
+                "moved": 0,
+                "emails": [],
+                "restored_ip": target_ip,
+                "drained_ips": sorted(drained_ips),
+                "already_active": True,
+            }
+
+        drained_ips.discard(target_ip)
+        if not _save_drained_ips_locked(drained_ips):
+            return {"ok": False, "msg": "فشل تحديث حالة البروكسي في قاعدة البيانات"}
+
+    log.info(f"[ProxyMgr] ✅ [يدوي] إعادة تفعيل البروكسي ({target_ip}) للاستخدام المستقبلي.")
+    return {
+        "ok": True,
+        "moved": 0,
+        "emails": [],
+        "restored_ip": target_ip,
+        "drained_ips": sorted(drained_ips),
+    }
 
 
 def unbind_castle(email: str) -> Dict[str, Any]:
@@ -803,11 +996,12 @@ def proxy_status() -> Dict[str, Any]:
             pass
 
         proxies_list = []
+        drained_ips = _get_drained_ips_locked()
         all_bound_users = set(u_bindings.keys())
         for idx, p in enumerate(active_proxies):
             url = _format_proxy_url(p)
             if url:
-                host = p.get("proxy_address", "")
+                host = _proxy_ip(p)
                 port = p.get("socks5_port") or p.get("port")
                 assigned = [em for em, u in c_bindings.items() if u == url]
                 for db_em in db_castle_map.get(idx, []):
@@ -828,6 +1022,7 @@ def proxy_status() -> Dict[str, Any]:
                     "city": p.get("city_name", ""),
                     "asn": p.get("asn_name", ""),
                     "type": pool_key,
+                    "is_drained": host in drained_ips,
                     "assigned_castles": assigned,
                     "assigned_users": users,
                     "full_url": url
@@ -837,11 +1032,17 @@ def proxy_status() -> Dict[str, Any]:
         for ems in db_castle_map.values():
             all_bound_castles.update(ems)
 
+        drained_in_pool = sum(1 for item in proxies_list if item["is_drained"])
+        active_in_pool = len(proxies_list) - drained_in_pool
+
         return {
             "enabled": is_proxy_enabled(),
             "network_mode": mode,
             "server_ip": get_server_public_ip(),
             "total_proxies": len(active_proxies),
+            "active_proxies_count": active_in_pool,
+            "drained_count": drained_in_pool,
+            "drained_ips": sorted(drained_ips),
             "residential_count": len(_residential_proxies),
             "free_count": len(_free_proxies),
             "active_pool_name": "سكنية مدفوعة (Static Residential)" if mode == "residential" else ("مجانية (Free Datacenter)" if mode == "free" else "IP السيرفر المباشر"),

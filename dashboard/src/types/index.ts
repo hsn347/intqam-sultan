@@ -32,6 +32,81 @@ export interface AdminStats {
   connectedBots: number
 }
 
+export interface PackageTabDef {
+  id: string
+  label_ar: string
+  label_en: string
+  label_tr: string
+}
+
+export interface PackageTaskCatalogItem {
+  key: string
+  tab: string
+  label_ar: string
+  label_en: string
+  label_tr: string
+}
+
+export interface PackageDefinition {
+  id: string
+  name_ar: string
+  name_en: string
+  name_tr: string
+  desc_ar?: string
+  desc_en?: string
+  desc_tr?: string
+  color: string
+  allowed_tasks: string[]
+  is_trial_default: boolean
+  is_active: boolean
+  sort_order: number
+  active_subs_count?: number
+  created_at?: string
+  updated_at?: string
+}
+
+export interface UserSubscriptionSlot {
+  id: number
+  user_id: string
+  package_id: string
+  package_name_ar: string
+  package_name_en: string
+  package_name_tr: string
+  package_color: string
+  allowed_tasks: string[]
+  max_castles: number
+  used_castles: number
+  free_castles: number
+  expires_at: string
+  days_remaining: number
+  status: 'active' | 'expired' | 'suspended'
+  is_valid: boolean
+  is_trial?: boolean
+  created_at?: string
+}
+
+export interface CastlePackageBadge {
+  subscription_id: number
+  package_id: string
+  name_ar: string
+  name_en: string
+  name_tr: string
+  color: string
+  expires_at: string
+}
+
+export interface CastleRequestedPackage {
+  package_id: string
+  name_ar: string
+  name_en: string
+  name_tr: string
+  color: string
+}
+
+export interface UserRequestedPackageSummary extends CastleRequestedPackage {
+  count: number
+}
+
 export interface User {
   uid: string
   username: string
@@ -45,6 +120,8 @@ export interface User {
   is_banned: boolean
   banned_reason?: string
   subscription: Subscription
+  subscriptions?: UserSubscriptionSlot[]
+  requested_packages_summary?: UserRequestedPackageSummary[]
 }
 
 export interface CastleInfo {
@@ -115,6 +192,7 @@ export interface ArenaConfig extends BaseTaskConfig {
 
 export interface CommandHallConfig extends BaseTaskConfig {
   mode: 'daily' | 'full'
+  max_rounds?: number
   allow_marches: boolean
   allow_snipe?: boolean
   allow_rescue?: boolean
@@ -193,6 +271,7 @@ export interface CastleConfig {
   forge_equipment?: BaseTaskConfig & { category: EquipmentCategory }
   daily_train?: BaseTaskConfig
   daily_quest?: BaseTaskConfig
+  mail_rewards?: BaseTaskConfig
   arena?: ArenaConfig
   hero_trial?: SimpleToggleConfig
   command_hall?: CommandHallConfig
@@ -241,6 +320,11 @@ export interface Castle {
   bot_status: BotStatus
   loop_interval?: number
   config: CastleConfig
+  subscription_ids?: number[]
+  packages?: CastlePackageBadge[]
+  allowed_tasks?: string[] | null
+  requested_package_ids?: string[]
+  requested_packages?: CastleRequestedPackage[]
 }
 
 export const DEFAULT_CASTLE_CONFIG: CastleConfig = {
@@ -263,9 +347,10 @@ export const DEFAULT_CASTLE_CONFIG: CastleConfig = {
   cure_wounded: { enabled: false, mode: 'daily' },
   forge_equipment: { enabled: false, category: 'weapon' },
   daily_quest: { enabled: true },
+  mail_rewards: { enabled: true },
   arena: { enabled: true, mode: 'daily', arena_type: 'kingdom', auto_claim_rewards: true },
   hero_trial: { enabled: false },
-  command_hall: { enabled: false, mode: 'daily', allow_marches: true, allow_snipe: true, allow_rescue: true, allow_dialogue: true, allow_army_group: true, auto_claim_rewards: true, auto_upgrade_hall: true, min_safety_stamina: 10 },
+  command_hall: { enabled: false, mode: 'daily', max_rounds: 1, allow_marches: true, allow_snipe: true, allow_rescue: true, allow_dialogue: true, allow_army_group: true, auto_claim_rewards: true, auto_upgrade_hall: true, min_safety_stamina: 10 },
   stamina: {
     enabled: false,
     gold_buy_enabled: false,

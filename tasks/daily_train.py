@@ -275,10 +275,14 @@ class DailyTrainTask(BaseTask):
                 skipped_handled_list.append(t_name)
                 continue
 
-            # ج) التحقق من وجود المبنى ومستواه
-            b_lv, _ = self._train_engine._get_building_info(bid)
+            # ج) التحقق من وجود المبنى ومستواه وحالته (عدم كونه قيد البناء/الترقية/الهدم — BUILD_STATE 1,2,3)
+            b_lv, b_state = self._train_engine._get_building_info(bid)
             if b_lv <= 0:
                 self.log(f"⚠️ المبنى {t_icon} [{t_name}] (bid={bid}) غير مبني في القلعة.")
+                continue
+            if b_state in (1, 2, 3):
+                self.log(f"⏳ {t_icon} [{t_name}] قيد البناء/الترقية حالياً (state={b_state}) — تم التخطي (0-Network).")
+                busy_list.append(t_name)
                 continue
 
             # د) فحص انشغال المبنى بالتدريب حالياً من الذاكرة الحية (0-Network Pre-flight)

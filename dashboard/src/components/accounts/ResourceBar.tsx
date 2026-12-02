@@ -34,7 +34,7 @@ interface ResourceBarProps {
   compact?: boolean
 }
 
-export function ResourceBar({ resources, compact }: ResourceBarProps) {
+function ResourceBarInner({ resources, compact }: ResourceBarProps) {
   const { t } = useTranslation()
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({})
 
@@ -69,7 +69,9 @@ export function ResourceBar({ resources, compact }: ResourceBarProps) {
                 <img
                   src={icon}
                   alt={key}
-                  className={`${compact ? 'w-4 h-4' : 'w-4 h-4 sm:w-5 sm:h-5'} object-contain filter drop-shadow-xs select-none`}
+                  loading="lazy"
+                  decoding="async"
+                  className={`${compact ? 'w-4 h-4' : 'w-4 h-4 sm:w-5 sm:h-5'} object-contain select-none`}
                   onError={() => setImgErrors(prev => ({ ...prev, [key]: true }))}
                 />
               ) : (
@@ -104,3 +106,5 @@ export function ResourceBar({ resources, compact }: ResourceBarProps) {
     </div>
   )
 }
+
+export const ResourceBar = React.memo(ResourceBarInner)

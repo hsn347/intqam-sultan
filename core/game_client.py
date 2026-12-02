@@ -267,6 +267,13 @@ CMD_METADATA_MAP: Dict[Tuple[str, str], Tuple[str, str]] = {
     ("1040", "1"): ("👑", "استعلام VIP"),
     ("1040", "2"): ("👑", "استلام نقاط VIP"),
     ("1001", "10"): ("📦", "فحص سقف استلام الموارد"),
+
+    # ── 13. البريد وجوائز البريد ──
+    ("1015", "1"): ("📬", "مزامنة البريد"),
+    ("1015", "17"): ("🎁", "استلام جائزة بريد"),
+    ("1015", "19"): ("📬", "تحميل قائمة قسم البريد"),
+    ("1015", "25"): ("🎁", "استلام جوائز قسم البريد"),
+    ("1015", "27"): ("🎁", "استلام جوائز تقارير البريد"),
 }
 
 CMD_MODULE_MAP: Dict[str, Tuple[str, str]] = {
@@ -282,7 +289,7 @@ CMD_MODULE_MAP: Dict[str, Tuple[str, str]] = {
     "1011": ("🔬", "الأكاديمية والبحوث"),
     "1012": ("⚔️", "تدريب الجنود"),
     "1014": ("🏥", "مشفى القلعة"),
-    "1015": ("🎒", "حقيبة العناصر"),
+    "1015": ("📬", "البريد"),
     "1017": ("🔬", "أبحاث الأكاديمية"),
     "1018": ("🎰", "عجلة الحظ"),
     "1020": ("🚢", "سفينة التجار"),
@@ -1539,6 +1546,7 @@ class GameConnection:
         self._session = 1
         self._alive = False
         self._pending: Dict[int, asyncio.Future] = {}
+        self._pending_req_context: Dict[int, Dict[str, Any]] = {}
         self._recv_task: Optional[asyncio.Task] = None
         self._heartbeat_task: Optional[asyncio.Task] = None
         self._init_flow_task: Optional[asyncio.Task] = None
@@ -1834,6 +1842,15 @@ class GameConnection:
                     except Exception as e:
                         log.warning(f"[{self.account.email}] تعذرت مزامنة طوابير المسيرات (1007/1000): {e}")
 
+                # مزامنة بيانات البريد مرة واحدة عند الدخول (مطابق حرفياً لـ mailCtrl:EnterGame -> CMD 1015/1 فقط)
+                if self._alive and self.is_connected:
+                    try:
+                        await asyncio.sleep(random.uniform(0.2, 0.5))
+                        await self.query("1015", "1", {"num": 20, "version": "1"}, timeout=8.0)
+                        log.info(f"[{self.account.email}] ✓ تمت مزامنة بيانات البريد الأولية (CMD=1015/1).")
+                    except Exception as e:
+                        log.warning(f"[{self.account.email}] تعذرت مزامنة بيانات البريد الأولية (1015/1): {e}")
+
             except asyncio.TimeoutError:
                 self.emit_brief_log(f"🌐 [{self.account_short_name}] تهيئة اللعبة والذاكرة الحية (1000/1) ❌")
                 log.warning(f"[{self.account.email}] لم يتم استلام حزمة session 0 خلال 22 ثانية.")
@@ -1901,7 +1918,10 @@ class GameConnection:
                             log.info(f"👁️ [SPY RECV] cmd={cmd_s}/{sub_s} sess={sess_id} keys={list(parsed.keys())}")
 
                         # معالجة وتحديث الذاكرة الحية عبر محرك الذاكرة الموحد (LiveMemoryEngine)
-                        init_data, report = self.memory_engine.ingest_packet_with_report(parsed)
+                        req_ctx = self._pending_req_context.pop(sess_id, None) if sess_id else None
+                        if req_ctx is None and cmd_s in ("1015", "onemt_1015") and self._pending_req_context:
+                            req_ctx = self._pending_req_context.pop(next(iter(self._pending_req_context)), None)
+                        init_data, report = self.memory_engine.ingest_packet_with_report(parsed, req_context=req_ctx)
                         if report.get("is_notification"):
                             self._log_notification(report)
                             self._handle_server_status_notification(parsed, report)
@@ -1998,7 +2018,7 @@ class GameConnection:
         cmd: str,
         subcmd: str = "2",
         data: dict = None,
-        timeout: float = 8.0,
+        timeout: float = 15.0,
         action: Optional[str] = None,
     ) -> Optional[dict]:
         if not self.is_connected:
@@ -2010,6 +2030,8 @@ class GameConnection:
 
         fut = asyncio.get_event_loop().create_future()
         self._pending[sess_id] = (str(cmd), fut)
+        if str(cmd) == "1015" and isinstance(data, dict):
+            self._pending_req_context[sess_id] = dict(data)
 
         self._writer.write(pkt)
         await self._writer.drain()
@@ -2019,12 +2041,15 @@ class GameConnection:
             res = await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError:
             self._pending.pop(sess_id, None)
+            self._pending_req_context.pop(sess_id, None)
             res = None
         except Exception:
             self._pending.pop(sess_id, None)
+            self._pending_req_context.pop(sess_id, None)
             res = None
             raise
         finally:
+            self._pending_req_context.pop(sess_id, None)
             # استثناء نبض القلب الدوري التلقائي (Heartbeat 1037) من الطباعة تماماً
             if str(cmd) != "1037":
                 try:
@@ -2101,6 +2126,7 @@ class GameConnection:
 
         self._reader = None
         self._buffer = b""
+        self._pending_req_context.clear()
         self.controllers_ready.clear()
         self.session_init_complete.clear()
         self.memory_engine.clear()

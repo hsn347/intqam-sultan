@@ -788,9 +788,9 @@ class TrainTask(BaseTask):
         """
         إرسال طلب بدء التدريب مع حماية الاتصال والسعة والتحديث الفوري للذاكرة الحية:
           - فحص اتصال فوري وإلغاء فوري عند الانقطاع أو انعدام السعة.
-          - عند النجاح: مزامنة فورية للذاكرة الحية (queueCtrl, armyCtrl, cityCtrl, everydayTaskCtrl, questCtrl).
-          - في حال الخطأ 4004/4003 ينخفض بنسبة 15% ويعيد المحاولة (حد أقصى مرتين).
-          - في حال الخطأ 4002 أو 4001: إلغاء فوري بدون تكرار.
+          - عند النجاح: مزامنة فورية للذاكرة الحية.
+          - في حال الخطأ 4004 (تجاوز السعة القصوى) ينخفض بنسبة 15% ويعيد المحاولة (حد أقصى مرتين).
+          - في حال الخطأ 4002 أو 4001 أو 4003 أو timeout: إلغاء فوري بدون تكرار لمنع رفض 4002.
         """
         if not self.conn or not getattr(self.conn, "is_connected", False):
             self.log("⚠️ تم رصد انقطاع الاتصال بالبوابة قبل إرسال طلب التدريب.")
@@ -842,10 +842,10 @@ class TrainTask(BaseTask):
                 mark_training_queue_busy_in_memory(self.conn, bid, armyid, curr_count, {"lefttime": 1800, "totaltime": 1800})
                 return False, 0, "الثكنة مشغولة بعملية تدريب جارية حالياً"
 
-            elif err == "4001":
-                return False, 0, "رتبة الجندي غير مفتوحة أو مستوى الثكنة غير كافٍ"
+            elif err in ("4001", "4003"):
+                return False, 0, f"رتبة الجندي غير مفتوحة أو غير مطابقة للثكنة (كود {err})"
 
-            elif err in ("4004", "4003"):
+            elif err == "4004":
                 step = max(5, int(curr_count * 0.15))
                 curr_count = max(0, curr_count - step)
                 if curr_count <= 0:
@@ -855,10 +855,9 @@ class TrainTask(BaseTask):
             elif err == "timeout":
                 if not self.conn or not getattr(self.conn, "is_connected", False):
                     return False, 0, "انقطاع الاتصال بالبوابة"
-                self.log("⚠️ مهلة السيرفر انتهت (timeout)، محاولة تخفيض العدد...")
-                curr_count = max(0, curr_count - 10)
-                if curr_count <= 0:
-                    return False, 0, "تجاوز السعة بعد انتهاء المهلة (timeout)"
+                # توقف فوري عند timeout دون إعادة إرسال 1005/2 لأن الطلب قد يكون نُفِّذ بالسيرفر (منعاً لرفض 4002)
+                self.log("⚠️ انتهت مهلة استجابة السيرفر (timeout) — تم التوقف دون إعادة إرسال منعاً لرفض 4002.")
+                return False, 0, "انتهت مهلة استجابة السيرفر (timeout)"
             else:
                 return False, 0, f"كود سيرفر: {err}"
 
@@ -907,6 +906,10 @@ class TrainTask(BaseTask):
             b_lv, b_state = self._get_building_info(bid)
             if b_lv <= 0:
                 self.log(f"⚠️ المبنى {b_icon} [{b_name}] (bid={bid}) غير مبني في القلعة.")
+                continue
+            if b_state in (1, 2, 3):
+                self.log(f"⏳ {b_icon} [{b_name}] قيد البناء/الترقية حالياً (state={b_state}) — تم التخطي (0-Network).")
+                busy_summary.append({"type": b_name, "bid": bid, "remaining_seconds": 0})
                 continue
 
             # فحص استباقي شامل لانشغال الثكنة من الذاكرة الحية (0-Network Pre-flight لمنع خطأ 4002)

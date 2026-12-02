@@ -61,18 +61,41 @@ from pydantic import BaseModel, Field
 import uvicorn
 
 import core.database as db
-from core.tenants import (
-    get_all_merchants,
-    get_tenant_by_domain,
-    get_tenant_by_id,
-    get_tenant_by_admin_email,
-    is_merchant_admin,
-    is_super_admin,
-    clean_domain,
-    is_user_allowed_for_tenant_domain,
-)
-from bot_manager import BotManager, CastleBot, reload_task_modules
+import core.tenants as tenants
+from core.engine_client import create_engine_client, resolve_internal_secret
 from core.game_client import RosClient, SessionCache, ERROR_CODES
+
+
+def get_all_merchants():
+    return tenants.get_all_merchants()
+
+
+def get_tenant_by_domain(domain: str):
+    return tenants.get_tenant_by_domain(domain)
+
+
+def get_tenant_by_id(tenant_id: str):
+    return tenants.get_tenant_by_id(tenant_id)
+
+
+def get_tenant_by_admin_email(email: str):
+    return tenants.get_tenant_by_admin_email(email)
+
+
+def is_merchant_admin(email: str) -> bool:
+    return tenants.is_merchant_admin(email)
+
+
+def is_super_admin(user: Any) -> bool:
+    return tenants.is_super_admin(user)
+
+
+def clean_domain(domain: str) -> str:
+    return tenants.clean_domain(domain)
+
+
+def is_user_allowed_for_tenant_domain(*args, **kwargs) -> bool:
+    return tenants.is_user_allowed_for_tenant_domain(*args, **kwargs)
 
 # ── Logging ───────────────────────────────────────────────────────
 logging.basicConfig(
@@ -88,89 +111,17 @@ os.makedirs(_LOGS_DIR, exist_ok=True)
 # ── تهيئة قاعدة البيانات المحلية ────────────────────────────────────
 db.init_db()
 
-# ── إدارة النشر الذكي والتشغيل التدريجي الآمن (Deploy & Auto-Resume) ──
-_AUTO_RESUME_FILE = os.path.join(_ROOT, "auto_resume.json")
+# ── سر الـ IPC الداخلي المشترك مع محرك البوتات (Loopback Only) ────
 import secrets as _secrets
 
-# سر المسارات الداخلية: يُقرأ من البيئة فقط. عند غيابه يُولَّد سر عشوائي لكل تشغيل
-# (لا قيمة افتراضية ثابتة في الكود) فيبقى الوصول المحلي المباشر (Loopback) هو المسار الوحيد للنشر.
-INTERNAL_API_SECRET = (os.environ.get("INTERNAL_API_SECRET") or "").strip() or _secrets.token_urlsafe(32)
+INTERNAL_API_SECRET = resolve_internal_secret()
 
-# قفل ذري لفحص الحصة + الإدراج/التفعيل (مشترك مع طبقة قاعدة البيانات): يمنع تجاوز max_castles بالطلبات المتوازية
+# قفل ذري لفحص الحصة + الإدراج/التفعيل (مشترك مع طبقة قاعدة البيانات)
 _quota_lock = db.QUOTA_LOCK
 _start_quota_lock = asyncio.Lock()
-_deploy_mode: bool = False
-_gradual_running: bool = False
-GRADUAL_DELAY_MIN_SEC: float = 10.0
-GRADUAL_DELAY_MAX_SEC: float = 15.0
-_deploying_cids: Set[str] = set()
-_deploying_emails: Set[str] = set()
-_gradual_cancel_event: Optional[asyncio.Event] = None
-_gradual_task: Optional[asyncio.Task] = None
-_auto_resume_task: Optional[asyncio.Task] = None
-_gradual_progress: Dict[str, Any] = {
-    "running": False,
-    "total": 0,
-    "started": 0,
-    "skipped": 0,
-}
 
-
-def _get_gradual_progress_snapshot() -> Dict[str, Any]:
-    is_active = bool(_gradual_running and _gradual_task and not _gradual_task.done())
-    total = int(_gradual_progress.get("total") or 0) if is_active else 0
-    started = int(_gradual_progress.get("started") or 0) if is_active else 0
-    skipped = int(_gradual_progress.get("skipped") or 0) if is_active else 0
-    remaining = max(0, total - started - skipped) if is_active else 0
-    return {
-        "running": is_active,
-        "total": total,
-        "started": started,
-        "skipped": skipped,
-        "remaining": remaining,
-    }
-
-
-def _read_auto_resume_file() -> List[Dict[str, Any]]:
-    if not os.path.exists(_AUTO_RESUME_FILE):
-        return []
-    try:
-        with open(_AUTO_RESUME_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, list) else []
-    except Exception as exc:
-        log.warning(f"⚠️ تعذر قراءة auto_resume.json: {exc}")
-        return []
-
-
-# ── تسوية وتصفير حالات القلاع السابقة مع حفظ القلاع المجدولة في auto_resume.json ──
-try:
-    _startup_resume_items = _read_auto_resume_file()
-    _startup_resume_cids = [str(x.get("castle_id")).strip() for x in _startup_resume_items if isinstance(x, dict) and x.get("castle_id")]
-    if _startup_resume_cids:
-        _deploy_mode = True
-        _deploying_cids.update(_startup_resume_cids)
-        _deploying_emails.update(
-            str(x.get("email")).strip().lower()
-            for x in _startup_resume_items
-            if isinstance(x, dict) and x.get("email")
-        )
-    _cleaned = db.reset_stuck_castles_db(exclude_castle_ids=_startup_resume_cids or None)
-    log.info(
-        f"✓ تمت تسوية حالات القلاع العالقة عند بدء التشغيل (تنظيف: {_cleaned}، بانتظار الاستئناف: {len(_startup_resume_cids)})."
-    )
-except Exception as _reconcile_err:
-    log.warning(f"تعذر تصفير حالات القلاع العالقة عند بدء التشغيل: {_reconcile_err}")
-
-# ── إدارة البوتات المركزية ─────────────────────────────────────────
-bot_manager = BotManager()
-
-# طوابير السجلات الحية للـ WebSockets
-_log_queues: Dict[str, "queue.Queue[str]"] = {}
-_log_lock = threading.Lock()
 # كاش الذاكرة اللحظي لحالات القلاع الخاملة لحماية SQLite من الاستعلام المتكرر كل ثانيتين
 _ws_idle_status_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
-# كاش خفيف لبيانات القلاع والمستخدمين لشاشة العمليات الحية (يُمسح فوراً عند أي تعديل أو كل 15 ثانية)
 _live_meta_cache: Optional[Tuple[float, Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]]] = None
 
 
@@ -196,449 +147,16 @@ def _invalidate_ws_status_cache(castle_ids: Optional[Iterable[str]] = None) -> N
         _ws_idle_status_cache.pop(str(cid), None)
 
 
-def _set_deploying_marks(castles: Iterable[Dict[str, Any]], message: str) -> List[str]:
-    cids: List[str] = []
-    for c in castles:
-        cid = str(c.get("castle_id", "")).strip()
-        em = str(c.get("email", "")).strip().lower()
-        if cid:
-            cids.append(cid)
-            _deploying_cids.add(cid)
-        if em:
-            _deploying_emails.add(em)
-    if cids:
-        db.set_castles_deploying_db(cids, message=message)
-        _invalidate_ws_status_cache(cids)
-    return cids
+# ── عميل محرك البوتات المزدوج (Split Mode بالإنتاج | Embedded Mode محلياً) ──
+engine = create_engine_client(
+    secret=INTERNAL_API_SECRET,
+    on_cache_invalidate=_invalidate_ws_status_cache,
+)
+bot_manager = engine  # توافق عكسي
 
 
-def _clear_deploying_mark(castle_id: Optional[str] = None, email: Optional[str] = None) -> None:
-    if castle_id:
-        _deploying_cids.discard(str(castle_id).strip())
-        _invalidate_ws_status_cache([str(castle_id).strip()])
-    if email:
-        _deploying_emails.discard(str(email).strip().lower())
-
-
-def _get_or_create_log_queue(identifier: str) -> "queue.Queue[str]":
-    with _log_lock:
-        if identifier not in _log_queues:
-            _log_queues[identifier] = queue.Queue(maxsize=1000)
-        return _log_queues[identifier]
-
-def _push_log(identifier: str, msg: str):
-    with _log_lock:
-        q = _log_queues.get(identifier)
-        if q:
-            try:
-                q.put_nowait(msg)
-            except queue.Full:
-                try:
-                    q.get_nowait()
-                    q.put_nowait(msg)
-                except Exception:
-                    pass
-
-# ══════════════════════════════════════════════════════════════════
-# دوال التشغيل التدريجي والاستئناف التلقائي بعد النشر (Async Deploy Logic)
-# ══════════════════════════════════════════════════════════════════
-
-def _interleave_shuffle(castles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """خلط عشوائي ذكي بنظام Round-Robin لمنع تتالي حسابات نفس المستخدم عند الإقلاع."""
-    groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    for c in castles:
-        groups[str(c.get("user_id") or "unknown")].append(c)
-    for g in groups.values():
-        random.shuffle(g)
-    queues = list(groups.values())
-    random.shuffle(queues)
-    result: List[Dict[str, Any]] = []
-    while queues:
-        for q in queues:
-            if q:
-                result.append(q.pop(0))
-        queues = [q for q in queues if q]
-    return result
-
-
-def _collect_eligible_castles() -> List[Dict[str, Any]]:
-    """جمع جميع الحسابات المؤهلة للتشغيل التدريجي (موافق عليها + اشتراك صالح + نشطة + غير محظورة)."""
-    eligible: List[Dict[str, Any]] = []
-    sub_cache: Dict[str, Tuple[bool, str]] = {}
-    user_cache: Dict[str, Optional[Dict[str, Any]]] = {}
-    per_user_eligible_count: Dict[str, int] = defaultdict(int)
-    for c in db.get_all_castles():
-        cid = str(c.get("castle_id", "")).strip()
-        uid = str(c.get("user_id", "")).strip()
-        em = str(c.get("email", "")).strip()
-        if not cid or not em or not c.get("is_active", 1):
-            continue
-        c_st = str(c.get("state", "")).lower()
-        conn_st = str(c.get("conn_state", "")).lower()
-        if c_st in ("pending", "rejected", "error", "sealed", "banned"):
-            continue
-        if conn_st in ("error", "sealed", "sealed_banned", "banned"):
-            continue
-        if uid:
-            if uid not in sub_cache:
-                sub_cache[uid] = db.check_user_subscription_db(uid)
-            if not sub_cache[uid][0]:
-                continue
-            if uid not in user_cache:
-                user_cache[uid] = db.get_user(uid)
-            owner = user_cache[uid]
-            if owner and not is_super_admin(owner):
-                max_allowed = max(0, int(owner.get("max_castles") or 0))
-                if per_user_eligible_count[uid] >= max_allowed:
-                    continue
-                per_user_eligible_count[uid] += 1
-        raw_cfg = c.get("config") or {}
-        if isinstance(raw_cfg, str):
-            try:
-                raw_cfg = json.loads(raw_cfg) if raw_cfg.strip() else {}
-            except Exception:
-                raw_cfg = {}
-        eligible.append({
-            "castle_id": cid,
-            "user_id": uid,
-            "email": em,
-            "password": c.get("password", ""),
-            "config": raw_cfg,
-            "loop_interval": db.normalize_loop_interval(c.get("loop_interval")),
-        })
-    return eligible
-
-
-def _is_bot_currently_active(email: str) -> bool:
-    """التحقق مما إذا كان هناك بوت يعمل حالياً في الذاكرة الحية لهذا البريد."""
-    em = str(email or "").strip()
-    if not em:
-        return False
-    bot = bot_manager.get_bot(em)
-    if bot and getattr(bot, "is_running", False):
-        return True
-    task = bot_manager.tasks.get(em) or bot_manager.tasks.get(em.lower())
-    if task and not task.done():
-        return True
-    return False
-
-
-def _collect_idle_eligible_castles() -> List[Dict[str, Any]]:
-    """
-    جمع جميع القلاع الموافق عليها والصالحة للتشغيل والتي لا يعمل عليها بوت حالياً،
-    مع احتساب القلاع العاملة حالياً لكل مستخدم ضمن حصته (max_castles) لعدم تجاوز الحد أبداً.
-    """
-    all_castles = sorted(
-        db.get_all_castles(),
-        key=lambda row: str(row.get("created_at") or ""),
-    )
-    running_by_uid: Dict[str, int] = defaultdict(int)
-    running_cids: Set[str] = set()
-    running_emails: Set[str] = set()
-
-    for c in all_castles:
-        cid = str(c.get("castle_id", "")).strip()
-        uid = str(c.get("user_id", "")).strip()
-        em = str(c.get("email", "")).strip()
-        if _is_bot_currently_active(em):
-            if cid:
-                running_cids.add(cid)
-            if em:
-                running_emails.add(em.lower())
-            if uid:
-                running_by_uid[uid] += 1
-
-    eligible: List[Dict[str, Any]] = []
-    sub_cache: Dict[str, Tuple[bool, str]] = {}
-    user_cache: Dict[str, Optional[Dict[str, Any]]] = {}
-    per_user_planned: Dict[str, int] = defaultdict(int, running_by_uid)
-
-    for c in all_castles:
-        cid = str(c.get("castle_id", "")).strip()
-        uid = str(c.get("user_id", "")).strip()
-        em = str(c.get("email", "")).strip()
-        if not cid or not em or not c.get("is_active", 1):
-            continue
-        if cid in running_cids or em.lower() in running_emails:
-            continue
-        c_st = str(c.get("state", "")).strip().lower()
-        conn_st = str(c.get("conn_state", "")).strip().lower()
-        if c_st in ("pending", "rejected", "error", "sealed", "banned"):
-            continue
-        if conn_st in ("error", "sealed", "sealed_banned", "banned"):
-            continue
-        if uid:
-            if uid not in sub_cache:
-                sub_cache[uid] = db.check_user_subscription_db(uid)
-            if not sub_cache[uid][0]:
-                continue
-            if uid not in user_cache:
-                user_cache[uid] = db.get_user(uid)
-            owner = user_cache[uid]
-            if owner and not is_super_admin(owner):
-                max_allowed = max(0, int(owner.get("max_castles") or 0))
-                if per_user_planned[uid] >= max_allowed:
-                    continue
-                per_user_planned[uid] += 1
-        raw_cfg = c.get("config") or {}
-        if isinstance(raw_cfg, str):
-            try:
-                raw_cfg = json.loads(raw_cfg) if raw_cfg.strip() else {}
-            except Exception:
-                raw_cfg = {}
-        eligible.append({
-            "castle_id": cid,
-            "user_id": uid,
-            "email": em,
-            "password": c.get("password", ""),
-            "config": raw_cfg,
-            "loop_interval": db.normalize_loop_interval(c.get("loop_interval")),
-        })
-    return eligible
-
-
-async def _launch_castle_via_manager(castle: Dict[str, Any]) -> bool:
-    """تشغيل قلعة واحدة عبر bot_manager مع تحديث الحالة في الذاكرة و SQLite."""
-    cid = str(castle.get("castle_id", "")).strip()
-    em = str(castle.get("email", "")).strip()
-    uid = str(castle.get("user_id", "")).strip()
-    if not cid or not em:
-        return False
-
-    existing = bot_manager.get_bot(em)
-    if existing and existing.is_running:
-        _clear_deploying_mark(cid, em)
-        return False
-
-    _get_or_create_log_queue(cid)
-    _clear_deploying_mark(cid, em)
-    started = await bot_manager.start_bot(
-        em,
-        config=castle.get("config") if isinstance(castle.get("config"), dict) else {},
-        password=castle.get("password", ""),
-        castle_id=cid,
-        user_id=uid,
-        loop_interval=castle.get("loop_interval"),
-        log_callback=lambda m, cid_ref=cid, em_ref=em: (
-            _push_log(cid_ref, m),
-            _push_log(em_ref, m) if cid_ref != em_ref else None,
-        ),
-    )
-    if started:
-        db.upsert_castle_conn_state(
-            castle_id=cid,
-            conn_state="starting",
-            state="running",
-            status_message="جاري الاتصال واستئناف العمل...",
-        )
-        _invalidate_ws_status_cache([cid])
-    return bool(started)
-
-
-async def _wait_gradual_delay(cancel_event: asyncio.Event, delay_sec: float) -> bool:
-    """انتظار قابل للإلغاء الفوري بين الحسابات. يُعيد True إذا تم الإلغاء."""
-    try:
-        await asyncio.wait_for(cancel_event.wait(), timeout=delay_sec)
-        return True
-    except asyncio.TimeoutError:
-        return cancel_event.is_set()
-
-
-async def _gradual_start_worker(castles: List[Dict[str, Any]], cancel_event: asyncio.Event) -> None:
-    """مهمة خلفية غير متزامنة لتشغيل الحسابات واحداً تلو الآخر بفاصل عشوائي 10-15 ثانية (بعد كل تشغيل فعلي فقط)."""
-    global _gradual_running, _deploy_mode
-    started = 0
-    skipped = 0
-    total = len(castles)
-    _gradual_progress["running"] = True
-    _gradual_progress["total"] = total
-    _gradual_progress["started"] = 0
-    _gradual_progress["skipped"] = 0
-    try:
-        for idx, c in enumerate(castles):
-            if cancel_event.is_set():
-                log.info(f"🛑 [Gradual] تم إلغاء التشغيل التدريجي بعد {started}/{total} حساب.")
-                break
-
-            cid = str(c.get("castle_id", "")).strip()
-            em = str(c.get("email", "")).strip()
-            launched_now = False
-            try:
-                # إعادة تحقق سريعة من الذاكرة/SQLite قبل التشغيل تحسباً لأي حظر أو تخفيض حصة أثناء الطابور
-                live_row = db.get_castle_by_id(cid)
-                if not live_row or not live_row.get("is_active", 1):
-                    skipped += 1
-                    _gradual_progress["skipped"] = skipped
-                    _clear_deploying_mark(cid, em)
-                    continue
-                live_st = str(live_row.get("state") or "").strip().lower()
-                live_conn = str(live_row.get("conn_state") or "").strip().lower()
-                if live_st in ("pending", "rejected", "error", "sealed", "banned") or live_conn in ("error", "sealed", "sealed_banned", "banned"):
-                    skipped += 1
-                    _gradual_progress["skipped"] = skipped
-                    _clear_deploying_mark(cid, em)
-                    continue
-                owner_uid = str(live_row.get("user_id") or c.get("user_id") or "").strip()
-                if owner_uid:
-                    ok_sub, _ = db.check_user_subscription_db(owner_uid)
-                    if not ok_sub:
-                        skipped += 1
-                        _gradual_progress["skipped"] = skipped
-                        _clear_deploying_mark(cid, em)
-                        continue
-                    owner_rec = db.get_user(owner_uid)
-                    if owner_rec and not is_super_admin(owner_rec):
-                        max_allowed = max(0, int(owner_rec.get("max_castles") or 0))
-                        running_now = sum(
-                            1 for uc in db.get_user_castles_summary(owner_uid)
-                            if _is_bot_currently_active(uc.get("email") or "")
-                        )
-                        if running_now >= max_allowed:
-                            skipped += 1
-                            _gradual_progress["skipped"] = skipped
-                            _clear_deploying_mark(cid, em)
-                            continue
-
-                ok = await _launch_castle_via_manager(c)
-                if ok:
-                    launched_now = True
-                    started += 1
-                    _gradual_progress["started"] = started
-                    log.info(f"✅ [Gradual] ({started}/{total}) بدأ: {em or cid[:8]}")
-                else:
-                    skipped += 1
-                    _gradual_progress["skipped"] = skipped
-            except Exception as exc:
-                skipped += 1
-                _gradual_progress["skipped"] = skipped
-                _clear_deploying_mark(cid, em)
-                log.warning(f"⚠️ [Gradual] تعذر تشغيل {em or cid}: {exc}")
-
-            if launched_now and idx < total - 1 and not cancel_event.is_set():
-                delay = random.uniform(GRADUAL_DELAY_MIN_SEC, GRADUAL_DELAY_MAX_SEC)
-                if await _wait_gradual_delay(cancel_event, delay):
-                    log.info(f"🛑 [Gradual] توقف الانتظار بسبب إشارة الإلغاء ({started}/{total}).")
-                    break
-
-        log.info(f"🎉 [Gradual] اكتمل: شُغّل {started}، تخطي {skipped} من أصل {total}.")
-    except asyncio.CancelledError:
-        log.info(f"🛑 [Gradual] تم إلغاء مهمة التشغيل التدريجي ({started}/{total}).")
-        raise
-    finally:
-        _gradual_running = False
-        _deploy_mode = False
-        _gradual_progress["running"] = False
-        _gradual_progress["total"] = 0
-        _gradual_progress["started"] = 0
-        _gradual_progress["skipped"] = 0
-        _deploying_cids.clear()
-        _deploying_emails.clear()
-        _invalidate_ws_status_cache()
-        log.info("🔓 [Gradual] تم فتح قفل النشر وإنهاء التشغيل التدريجي.")
-
-
-async def _handle_auto_resume() -> None:
-    """استئناف البوتات المحفوظة في auto_resume.json تلقائياً وتدريجياً بعد إعادة التشغيل."""
-    global _deploy_mode, _gradual_running, _gradual_cancel_event
-    try:
-        await asyncio.sleep(1.0)
-        to_resume = _read_auto_resume_file()
-        if os.path.exists(_AUTO_RESUME_FILE):
-            try:
-                os.remove(_AUTO_RESUME_FILE)
-            except Exception as exc:
-                log.warning(f"⚠️ تعذر حذف auto_resume.json بعد قراءته: {exc}")
-
-        if not to_resume:
-            return
-
-        _deploy_mode = True
-        _gradual_running = True
-        cancel_ev = asyncio.Event()
-        _gradual_cancel_event = cancel_ev
-
-        eligible_to_resume: List[Dict[str, Any]] = []
-        sub_cache: Dict[str, Tuple[bool, str]] = {}
-        user_cache: Dict[str, Optional[Dict[str, Any]]] = {}
-        per_user_count: Dict[str, int] = defaultdict(int)
-        for item in to_resume:
-            if not isinstance(item, dict):
-                continue
-            cid = str(item.get("castle_id", "")).strip()
-            uid = str(item.get("user_id", "")).strip()
-            if not cid:
-                continue
-            c = db.get_castle_by_id(cid, uid or None)
-            if not c:
-                _clear_deploying_mark(cid, item.get("email"))
-                db.upsert_castle_conn_state(cid, conn_state="idle", state="idle", status_message="غير نشط")
-                continue
-            c_st = str(c.get("state") or "").strip().lower()
-            conn_st = str(c.get("conn_state") or "").strip().lower()
-            if not c.get("is_active", 1) or c_st in ("pending", "rejected", "error", "sealed", "banned") or conn_st in ("error", "sealed", "sealed_banned", "banned"):
-                _clear_deploying_mark(cid, c.get("email") or item.get("email"))
-                preserved_state = c_st if c_st in ("pending", "rejected", "error", "sealed", "banned") else "idle"
-                db.upsert_castle_conn_state(cid, conn_state="idle" if preserved_state == "idle" else conn_st, state=preserved_state)
-                continue
-            effective_uid = uid or str(c.get("user_id", "")).strip()
-            if effective_uid:
-                if effective_uid not in sub_cache:
-                    sub_cache[effective_uid] = db.check_user_subscription_db(effective_uid)
-                valid, reason = sub_cache[effective_uid]
-                if not valid:
-                    _clear_deploying_mark(cid, c.get("email"))
-                    db.upsert_castle_conn_state(cid, conn_state="idle", state="idle", status_message=f"متوقف: {reason}")
-                    continue
-                if effective_uid not in user_cache:
-                    user_cache[effective_uid] = db.get_user(effective_uid)
-                owner = user_cache[effective_uid]
-                if owner and not is_super_admin(owner):
-                    max_allowed = max(0, int(owner.get("max_castles") or 0))
-                    if per_user_count[effective_uid] >= max_allowed:
-                        _clear_deploying_mark(cid, c.get("email"))
-                        db.upsert_castle_conn_state(
-                            cid,
-                            conn_state="idle",
-                            state="idle",
-                            status_message=f"متوقف: وصلت للحد الأقصى ({max_allowed})",
-                        )
-                        continue
-                    per_user_count[effective_uid] += 1
-            raw_cfg = c.get("config") or {}
-            if isinstance(raw_cfg, str):
-                try:
-                    raw_cfg = json.loads(raw_cfg) if raw_cfg.strip() else {}
-                except Exception:
-                    raw_cfg = {}
-            eligible_to_resume.append({
-                "castle_id": cid,
-                "user_id": effective_uid,
-                "email": c.get("email", item.get("email", "")),
-                "password": c.get("password", ""),
-                "config": raw_cfg,
-                "loop_interval": db.normalize_loop_interval(c.get("loop_interval")),
-            })
-
-        if not eligible_to_resume:
-            _gradual_running = False
-            _deploy_mode = False
-            _deploying_cids.clear()
-            _deploying_emails.clear()
-            return
-
-        shuffled = _interleave_shuffle(eligible_to_resume)
-        log.info(f"🔄 [Auto-Resume] بدء استئناف {len(shuffled)} بوت تدريجياً ({int(GRADUAL_DELAY_MIN_SEC)}-{int(GRADUAL_DELAY_MAX_SEC)} ثانية عشوائياً)...")
-        await _gradual_start_worker(shuffled, cancel_ev)
-    except asyncio.CancelledError:
-        _gradual_running = False
-        _deploy_mode = False
-        raise
-    except Exception as exc:
-        log.error(f"⚠️ [Auto-Resume] خطأ غير متوقع أثناء الاستئناف التلقائي: {exc}", exc_info=True)
-        _gradual_running = False
-        _deploy_mode = False
-        _deploying_cids.clear()
-        _deploying_emails.clear()
+def _get_gradual_progress_snapshot() -> Dict[str, Any]:
+    return engine.get_gradual_progress()
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -647,24 +165,10 @@ async def _handle_auto_resume() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """إدارة دورة حياة خادم API: استئناف ما قبل التحديث عند الإقلاع وإيقاف آمن عند الإغلاق."""
-    global _auto_resume_task, _gradual_task
-    if _startup_resume_cids or os.path.exists(_AUTO_RESUME_FILE):
-        _auto_resume_task = asyncio.create_task(_handle_auto_resume(), name="sys-auto-resume")
+    """إدارة دورة حياة خادم API: ربط المحرك عند الإقلاع وإغلاق آمن لا يمس القلاع في الوضع المفصول."""
+    await engine.start()
     yield
-    log.info("خادم API يستعد للإغلاق، جارٍ إيقاف كافة البوتات النشطة بأمان...")
-    for bg_task in (_gradual_task, _auto_resume_task):
-        if bg_task and not bg_task.done():
-            bg_task.cancel()
-            try:
-                await asyncio.wait_for(bg_task, timeout=2.0)
-            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-                pass
-    try:
-        await bot_manager.stop_all()
-        log.info("✓ تم إيقاف كافة البوتات النشطة بنجاح.")
-    except Exception as e:
-        log.error(f"خطأ أثناء إيقاف البوتات عند الإغلاق: {e}")
+    await engine.shutdown()
 
 app = FastAPI(
     title="Revenge of Sultans Bot API",
@@ -843,6 +347,14 @@ def require_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> D
     return current_user
 
 
+def require_any_admin(current_user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    """يسمح للمشرف الرئيسي ومشرفي التجار المعتمدين فقط."""
+    email = str(current_user.get("email") or "").strip().lower()
+    if is_super_admin(current_user) or is_merchant_admin(email):
+        return current_user
+    raise HTTPException(status_code=403, detail="هذه العملية مخصصة للمشرفين فقط")
+
+
 def verify_internal_access(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Security(security_scheme),
@@ -905,6 +417,48 @@ class CastleCreateRequest(BaseModel):
     password: Optional[str] = ""
     castle_name: Optional[str] = ""
     config: Optional[Dict[str, Any]] = None
+    subscription_ids: Optional[List[int]] = None
+    requested_package_ids: Optional[List[str]] = None
+
+
+class PackageUpsertPayload(BaseModel):
+    id: Optional[str] = None
+    name_ar: str
+    name_en: Optional[str] = ""
+    name_tr: Optional[str] = ""
+    desc_ar: Optional[str] = ""
+    desc_en: Optional[str] = ""
+    desc_tr: Optional[str] = ""
+    color: Optional[str] = "#10b981"
+    allowed_tasks: List[str] = []
+    is_trial_default: Optional[bool] = False
+    is_active: Optional[bool] = True
+    sort_order: Optional[int] = None
+
+
+class UserSubscriptionCreatePayload(BaseModel):
+    package_id: str
+    max_castles: int = 1
+    days: Optional[int] = None
+    expires_at: Optional[str] = None
+    is_trial: Optional[bool] = False
+
+
+class UserSubscriptionUpdatePayload(BaseModel):
+    package_id: Optional[str] = None
+    max_castles: Optional[int] = None
+    days: Optional[int] = None
+    expires_at: Optional[str] = None
+    status: Optional[str] = None
+
+
+class CastleSubscriptionsUpdatePayload(BaseModel):
+    subscription_ids: List[int] = []
+    requested_package_ids: Optional[List[str]] = None
+
+
+class SubscriptionCastlesUpdatePayload(BaseModel):
+    castle_ids: List[str] = []
 
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -1009,6 +563,7 @@ class ArenaConfigModel(BaseModel):
 class CommandHallConfigModel(BaseModel):
     enabled: bool = False
     mode: Literal["daily", "full"] = "daily"
+    max_rounds: int = Field(default=1, ge=1, le=5)
     allow_marches: bool = True
     allow_snipe: bool = True
     allow_rescue: bool = True
@@ -1023,6 +578,15 @@ class CommandHallConfigModel(BaseModel):
     def normalize_mode(cls, v: Any) -> str:
         val = str(v or "daily").lower().strip()
         return val if val in ("daily", "full") else "daily"
+
+    @field_validator("max_rounds", mode="before")
+    @classmethod
+    def normalize_max_rounds(cls, v: Any) -> int:
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            return 1
+        return max(1, min(5, n))
 
 class WatermillConfigModel(BaseModel):
     enabled: bool = False
@@ -1073,6 +637,7 @@ class CastleConfigModel(BaseModel):
     hero_trial: Optional[SimpleToggleConfig] = None
     command_hall: Optional[CommandHallConfigModel] = None
     daily_quest: Optional[SimpleToggleConfig] = None
+    mail_rewards: Optional[SimpleToggleConfig] = None
     watermill: Optional[WatermillConfigModel] = None
     skills: Optional[SkillsConfigModel] = None
     material_workshop: Optional[MaterialWorkshopConfigModel] = None
@@ -1143,13 +708,15 @@ class SendCmdPayload(BaseModel):
 @app.get("/api/health")
 def health_check():
     """فحص جاهزية الخادم وحالة النظام"""
-    summary = bot_manager.get_status_summary()
+    summary = engine.get_status_summary()
     return {
         "status": "ok",
         "game": "Revenge of Sultans",
         "version": "2.1.0",
-        "deploy_mode": _deploy_mode,
-        "gradual_running": _gradual_running,
+        "engine_mode": engine.mode,
+        "engine_healthy": engine.engine_healthy,
+        "deploy_mode": engine.deploy_mode,
+        "gradual_running": engine.gradual_running,
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "summary": summary,
     }
@@ -1238,15 +805,78 @@ def update_user_profile_api(req: UserProfileUpdateRequest, current_user: Dict[st
 @app.get("/api/users/subscription")
 @app.get("/api/user/subscription")
 def get_user_subscription(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """جلب تفاصيل صلاحية اشتراك المستخدم"""
-    valid, reason = db.check_user_subscription_db(current_user["uid"])
+    """جلب تفاصيل صلاحية اشتراك المستخدم ومحفظة باقاته"""
+    uid = current_user["uid"]
+    valid, reason = db.check_user_subscription_db(uid)
+    wallet = db.list_user_subscriptions(uid, include_expired=True)
     return {
         "valid": valid,
         "reason": reason,
         "subscription_end": current_user.get("subscription_end"),
         "max_castles": current_user.get("max_castles", 50),
         "role": current_user.get("role", "user"),
+        "subscriptions": wallet,
     }
+
+
+@app.get("/api/user/subscriptions")
+def get_user_subscriptions_wallet(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """جلب محفظة باقات المستخدم الحالية مع المقاعد المتاحة والمستخدمة."""
+    return {
+        "status": "ok",
+        "subscriptions": db.list_user_subscriptions(current_user["uid"], include_expired=True),
+    }
+
+
+@app.put("/api/user/subscriptions/{sub_id}/castles")
+async def update_subscription_castles(
+    sub_id: int,
+    payload: SubscriptionCastlesUpdatePayload,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """تعيين/تبديل القلاع المرتبطة بباقة معينة في محفظة المستخدم دفعة واحدة ذرياً."""
+    uid = current_user["uid"]
+    try:
+        res = db.set_subscription_castles(sub_id=sub_id, user_id=uid, castle_ids=payload.castle_ids)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # إيقاف البوت فقط للقلاع التي لم يبقَ لها أي باقة أخرى سارية
+    stopped_cids = []
+    for item in res.get("stopped_castles") or []:
+        em = item.get("email")
+        if em:
+            try:
+                await bot_manager.stop_bot(em)
+            except Exception:
+                pass
+        if item.get("castle_id"):
+            stopped_cids.append(item["castle_id"])
+    _invalidate_ws_status_cache(stopped_cids or None)
+
+    return {
+        "status": "ok",
+        "subscription_id": res["subscription_id"],
+        "castle_ids": res["castle_ids"],
+        "subscriptions": db.list_user_subscriptions(uid, include_expired=True),
+    }
+
+
+@app.get("/api/packages/catalog")
+def get_packages_catalog(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """جلب الكتالوج المركزي الرسمي للـ 29 مهمة موزّعة على الـ 7 تبويبات."""
+    from core.packages import PACKAGE_TABS, PACKAGE_TASK_CATALOG
+    return {"status": "ok", "tabs": PACKAGE_TABS, "tasks": PACKAGE_TASK_CATALOG}
+
+
+@app.get("/api/packages")
+def list_public_packages(
+    include_inactive: bool = Query(False),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """جلب قائمة الباقات المعتمدة (يعرض غير النشطة للمشرف الرئيسي فقط عند الطلب)."""
+    allow_inactive = bool(include_inactive and is_super_admin(current_user))
+    return {"status": "ok", "packages": db.list_packages(include_inactive=allow_inactive)}
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1370,10 +1000,22 @@ def list_castles(
     else:
         castles = db.get_user_castles(target_uid) if target_uid else db.get_all_castles()
 
-    # دمج الحالة الحية من الذاكرة اللحظية (In-Memory Live Status)
+    # دمج الحالة الحية من الذاكرة اللحظية + باقات القلاع باستعلام واحد مجمّع (0 N+1)
+    owner_is_admin = bool(is_admin and (not target_uid or target_uid == caller_uid))
+    pkg_map = db.get_castles_packages_map(
+        [str(c.get("castle_id") or "") for c in castles],
+        owner_is_admin=owner_is_admin,
+    )
     for c in castles:
         em = c.get("email", "")
         _hydrate_castle_runtime_state(c, bot_manager.get_bot(em))
+        p_info = pkg_map.get(str(c.get("castle_id") or ""))
+        if p_info is not None:
+            c["subscription_ids"] = p_info["subscription_ids"]
+            c["packages"] = p_info["packages"]
+            c["allowed_tasks"] = p_info["allowed_tasks"]
+            c["requested_package_ids"] = p_info.get("requested_package_ids", [])
+            c["requested_packages"] = p_info.get("requested_packages", [])
 
     return {"status": "ok", "castles": castles}
 
@@ -1386,6 +1028,24 @@ def get_castle_config(castle_id: str, current_user: Dict[str, Any] = Depends(get
         raise HTTPException(status_code=404, detail="إعدادات القلعة غير موجودة")
     return {"status": "ok", "config": cfg}
 
+def _attach_castle_packages(castle: Optional[Dict[str, Any]]) -> None:
+    """إرفاق حقول باقات القلعة (subscription_ids, packages, allowed_tasks) بأي رد يحتوي على كائن قلعة."""
+    if not isinstance(castle, dict):
+        return
+    cid = str(castle.get("castle_id") or "").strip()
+    if not cid:
+        return
+    owner_u = db.get_user(str(castle.get("user_id") or ""))
+    owner_is_adm = bool(owner_u and is_super_admin(owner_u))
+    p_info = db.get_castles_packages_map([cid], owner_is_admin=owner_is_adm).get(cid)
+    if p_info is not None:
+        castle["subscription_ids"] = p_info["subscription_ids"]
+        castle["packages"] = p_info["packages"]
+        castle["allowed_tasks"] = p_info["allowed_tasks"]
+        castle["requested_package_ids"] = p_info.get("requested_package_ids", [])
+        castle["requested_packages"] = p_info.get("requested_packages", [])
+
+
 @app.get("/api/castles/{castle_id}")
 def get_castle_detail(castle_id: str, current_user: Dict[str, Any] = Depends(get_current_user)):
     """جلب تفاصيل قلعة محددة بالمعرف"""
@@ -1395,6 +1055,7 @@ def get_castle_detail(castle_id: str, current_user: Dict[str, Any] = Depends(get
         raise HTTPException(status_code=404, detail="القلعة غير موجودة")
 
     _hydrate_castle_runtime_state(castle, bot_manager.get_bot(castle.get("email", "")))
+    _attach_castle_packages(castle)
 
     return {"status": "ok", "castle": castle}
 
@@ -1416,12 +1077,35 @@ def create_castle(req: CastleCreateRequest, current_user: Dict[str, Any] = Depen
             raise HTTPException(status_code=400, detail="هذا البريد الإلكتروني مسجل مسبقاً في النظام")
 
         is_pending = False
+        user_wallet: List[Dict[str, Any]] = []
+        has_any_wallet_history = False
         if not is_admin:
             fresh_user = db.get_user(uid) or current_user
-            is_sub_valid, _ = db.check_user_subscription_db(uid)
-            max_castles = max(0, int(fresh_user.get("max_castles") or 0))
-            active_count = db.count_user_active_castles(uid)
-            is_pending = (not is_sub_valid) or (active_count >= max_castles)
+            all_wallet = db.list_user_subscriptions(uid, include_expired=True)
+            has_any_wallet_history = len(all_wallet) > 0
+            user_wallet = [s for s in all_wallet if s.get("is_valid")]
+            req_sub_ids = {int(x) for x in (req.subscription_ids or []) if x is not None}
+            req_pkg_ids = {str(x).strip() for x in (req.requested_package_ids or []) if x and str(x).strip()}
+
+            if user_wallet:
+                if req_sub_ids or req_pkg_ids:
+                    will_assign_now = any(
+                        int(s.get("free_castles") or 0) > 0
+                        and (int(s["id"]) in req_sub_ids or str(s["package_id"]) in req_pkg_ids)
+                        for s in user_wallet
+                    )
+                else:
+                    # بدون تحديد باقة: لا نوزع عشوائياً وتبقى القلعة بانتظار التعيين
+                    will_assign_now = False
+                is_pending = not will_assign_now
+            elif has_any_wallet_history:
+                is_pending = True
+            else:
+                is_sub_valid, _ = db.check_user_subscription_db(uid)
+                max_castles = max(0, int(fresh_user.get("max_castles") or 0))
+                active_count = db.count_user_active_castles(uid)
+                is_pending = (not is_sub_valid) or (active_count >= max_castles)
+
             if is_pending:
                 pending_count = db.count_user_pending_castles(uid)
                 if pending_count >= db.MAX_PENDING_CASTLES_PER_USER:
@@ -1440,19 +1124,54 @@ def create_castle(req: CastleCreateRequest, current_user: Dict[str, Any] = Depen
             is_active=not is_pending,
             state="pending" if is_pending else "idle",
             conn_state="idle",
-            status_message="بانتظار موافقة الإدارة لتفعيل القلعة" if is_pending else "جاهز للتشغيل",
+            status_message="بانتظار تعيين باقة للقلعة" if is_pending else "جاهز للتشغيل",
+            requested_package_ids=None if is_admin else req.requested_package_ids,
         )
+        if not is_admin:
+            assigned_ids, remaining_req = db.assign_castle_packages_on_create(
+                created["castle_id"],
+                uid,
+                preferred_sub_ids=req.subscription_ids,
+                requested_package_ids=req.requested_package_ids,
+            )
+            created["requested_package_ids"] = remaining_req
+            if assigned_ids and is_pending:
+                is_pending = False
+                db.update_castle_db(
+                    created["castle_id"],
+                    {"is_active": True, "state": "idle", "status_message": "جاهز للتشغيل"},
+                    uid,
+                )
+                created["is_active"] = True
+                created["state"] = "idle"
+            elif not assigned_ids and not is_pending and (user_wallet or has_any_wallet_history):
+                is_pending = True
+                db.update_castle_db(
+                    created["castle_id"],
+                    {"is_active": False, "state": "pending", "status_message": "بانتظار تعيين باقة للقلعة"},
+                    uid,
+                )
+                created["is_active"] = False
+                created["state"] = "pending"
+
+            # تصفية المهام الافتراضية في عمود config وفق الباقة الفعلية للقلعة الجديدة
+            # حتى تُحفظ المهام خارج الباقة كـ enabled=False ولا تعمل بالخطأ عند الترقية لاحقاً
+            _, _, eff_allowed_tasks, _ = db.get_castle_effective_package(created["castle_id"])
+            if eff_allowed_tasks is not None:
+                filtered_cfg = db.build_default_new_castle_config(allowed_tasks=eff_allowed_tasks)
+                db.update_castle_config(created["castle_id"], filtered_cfg, uid)
+                created["config"] = filtered_cfg
 
     # التوثيق الفوري خارج القفل (طلب شبكي): فقط للقلاع غير المعلقة
     if not is_pending and clean_email and req.password:
         try:
             from core.game_client import sdk_login
-            from proxy import get_proxy_for_account, is_proxy_enabled
 
+            proxy_enabled = bool(engine.proxy_call_sync("is_enabled"))
             req_proxy: Optional[str] = None
-            if is_proxy_enabled():
-                req_proxy = get_proxy_for_account(clean_email, user_id=uid)
-            if not is_proxy_enabled() or req_proxy:
+            if proxy_enabled:
+                req_proxy = engine.proxy_call_sync("get_for_account", {"email": clean_email, "user_id": uid})
+            if not proxy_enabled or req_proxy:
                 auth_res = sdk_login(clean_email, req.password, proxy_url=req_proxy)
                 if auth_res.get("success"):
                     SessionCache.set_account(clean_email, auth_res["userId"], auth_res["sessionId"])
@@ -1462,10 +1181,10 @@ def create_castle(req: CastleCreateRequest, current_user: Dict[str, Any] = Depen
         except Exception as e:
             log.warning(f"تعذر التوثيق الفوري للحساب {clean_email}: {e}")
     try:
-        from proxy import sync_castle_proxy_index
-        sync_castle_proxy_index(clean_email, user_id=uid)
+        engine.proxy_call_sync("sync_castle_index", {"email": clean_email, "user_id": uid})
     except Exception:
         pass
+    _attach_castle_packages(created)
     return {"status": "ok", "castle": created}
 
 @app.put("/api/castles/loop-intervals")
@@ -1490,10 +1209,12 @@ def update_castles_loop_intervals_endpoint(
     for cid in req.intervals.keys():
         c_rec = db.get_castle_by_id(str(cid), target_uid)
         if c_rec and c_rec.get("email"):
-            bot = bot_manager.get_bot(c_rec["email"])
-            if bot:
-                bot.reload_config_from_db()
-                live_updated += 1
+            if engine.get_bot(c_rec["email"]):
+                try:
+                    if engine.reload_bot_config_sync(c_rec["email"]):
+                        live_updated += 1
+                except Exception:
+                    pass
 
     return {
         "status": "ok",
@@ -1524,25 +1245,71 @@ def update_castle(castle_id: str, req: CastleUpdateRequest, current_user: Dict[s
 
         # استخراج الحقول المرسلة فقط بعد فحصها وتصفيتها تلقائياً عبر Pydantic
         validated_updates = req.config.model_dump(exclude_none=True)
+        # منع تفعيل أي مهمة مقفولة خارج باقات القلعة مع الحفاظ على الإعدادات القديمة دون مسحها
+        if not is_admin:
+            from core.packages import sanitize_config_update_for_package
+            _, _, allowed_tasks, _ = db.get_castle_effective_package(castle_id)
+            validated_updates = sanitize_config_update_for_package(clean_config, validated_updates, allowed_tasks)
         clean_config.update(validated_updates)
-        # ضمان وجود مهمة استلام صناديق النشاط اليومي الإلزامية دائماً في الإعدادات
+        # ضمان وجود المهام الخلفية الإلزامية دائماً في الإعدادات
         clean_config.setdefault("daily_quest", {"enabled": True})
+        clean_config.setdefault("mail_rewards", {"enabled": True})
         # مزامنة كائن tasks الفرعي إن وجد لمنع أي تعارض مع الإعدادات المحدثة
         if "tasks" in clean_config and isinstance(clean_config["tasks"], dict):
             for t_k, t_v in validated_updates.items():
                 if t_k in clean_config["tasks"]:
                     clean_config["tasks"][t_k] = t_v
             clean_config["tasks"].setdefault("daily_quest", {"enabled": True})
+            clean_config["tasks"].setdefault("mail_rewards", {"enabled": True})
         updates["config"] = clean_config
 
     updated = db.update_castle_db(castle_id, updates, None if is_admin else current_user["uid"])
-    
-    em = castle.get("email") or (updated.get("email") if updated else "")
-    bot = bot_manager.get_bot(em)
-    if bot:
-        bot.reload_config_from_db()
 
+    em = castle.get("email") or (updated.get("email") if updated else "")
+    if em and engine.get_bot(em):
+        try:
+            engine.reload_bot_config_sync(em)
+        except Exception:
+            pass
+
+    _attach_castle_packages(updated)
     return {"status": "ok", "castle": updated}
+
+
+@app.put("/api/castles/{castle_id}/subscriptions")
+async def update_castle_subscriptions(
+    castle_id: str,
+    payload: CastleSubscriptionsUpdatePayload,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    """تعيين أو تبديل أو فك باقة/عدة باقات على قلعة بحرية كاملة (تدعم تعدد الباقات لنفس القلعة)."""
+    is_admin = is_super_admin(current_user)
+    try:
+        res = db.set_castle_subscriptions(
+            castle_id=castle_id,
+            user_id=current_user["uid"],
+            subscription_ids=payload.subscription_ids,
+            is_admin=is_admin,
+            requested_package_ids=payload.requested_package_ids,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    # إيقاف البوت فقط عند فك جميع الباقات عن القلعة؛ أما تبديل الباقات فيُقرأ بداية الدورة القادمة
+    if res.get("should_stop_bot") and res.get("email"):
+        try:
+            await bot_manager.stop_bot(res["email"])
+        except Exception:
+            pass
+
+    _invalidate_ws_status_cache([castle_id])
+    castle = db.get_castle_by_id(castle_id, None if is_admin else current_user["uid"])
+    _attach_castle_packages(castle)
+    return {
+        "status": "ok",
+        "castle": castle,
+        "subscriptions": db.list_user_subscriptions(current_user["uid"], include_expired=True),
+    }
 
 @app.put("/api/castles/{castle_id}/credentials")
 def update_castle_credentials(castle_id: str, req: CastleCredentialsRequest, current_user: Dict[str, Any] = Depends(get_current_user)):
@@ -1581,12 +1348,8 @@ def update_castle_credentials(castle_id: str, req: CastleCredentialsRequest, cur
         # إعادة تهيئة كائن البوت النشط في الذاكرة ومسح خطأ كلمة المرور
         try:
             em = req.email or castle.get("email")
-            bot = bot_manager.get_bot(em)
-            if bot:
-                bot.is_password_error = False
-                bot.password = req.password
-                bot.conn_state = "disconnected"
-                bot.status_message = ""
+            if em and engine.get_bot(em):
+                engine.reset_bot_credentials_sync(em, req.password)
         except Exception:
             pass
 
@@ -1630,18 +1393,16 @@ async def delete_castle(castle_id: str, current_user: Dict[str, Any] = Depends(g
         raise HTTPException(status_code=404, detail="القلعة غير موجودة")
 
     owner_uid = str(castle.get("user_id") or "")
-    await bot_manager.stop_bot(castle["email"])
-    
-    # تنظيف طوابير السجلات من الذاكرة
-    with _log_lock:
-        _log_queues.pop(castle_id, None)
-        _log_queues.pop(castle["email"], None)
+    await engine.stop_bot(castle["email"])
+    try:
+        await engine.clear_logs(castle_id, email=castle.get("email"))
+    except Exception:
+        pass
 
     db.delete_castle(castle_id, None if is_admin else current_user["uid"])
     try:
-        from proxy import remove_castle_proxy
         if castle.get("email"):
-            remove_castle_proxy(castle["email"])
+            await engine.proxy_call("remove_castle", {"email": castle["email"]})
     except Exception:
         pass
     if owner_uid:
@@ -1711,7 +1472,7 @@ async def start_bot_api(payload: BotStartPayload, current_user: Dict[str, Any] =
 
 async def _start_bot_locked(payload: BotStartPayload, current_user: Dict[str, Any]):
     """بدء تشغيل بوت لحساب معين والاتصال بخادم اللعبة"""
-    if _deploy_mode:
+    if engine.deploy_mode:
         raise HTTPException(
             status_code=503,
             detail="🚧 السيرفر في وضع التحديث حالياً. يرجى الانتظار قليلاً حتى يكتمل النشر وتستأنف البوتات تلقائياً.",
@@ -1738,6 +1499,12 @@ async def _start_bot_locked(payload: BotStartPayload, current_user: Dict[str, An
     if not c.get("is_active") or str(c.get("state") or "").strip().lower() in ("pending", "rejected"):
         raise HTTPException(status_code=403, detail="هذه القلعة مجمدة أو غير مفعلة حالياً")
 
+    # التحقق من امتلاك القلعة لباقة سارية واحدة على الأقل (لغير المشرفين)
+    if not is_admin:
+        pkg_ok, pkg_reason, _, _ = db.get_castle_effective_package(str(c.get("castle_id") or cid))
+        if not pkg_ok:
+            raise HTTPException(status_code=403, detail=f"لا يمكن تشغيل القلعة: {pkg_reason}")
+
     # فرض حد الحصة (max_castles) على عدد البوتات النشطة لنفس المالك
     owner_uid = str(c.get("user_id") or current_user.get("uid") or "").strip()
     owner = db.get_user(owner_uid) if owner_uid else None
@@ -1749,7 +1516,8 @@ async def _start_bot_locked(payload: BotStartPayload, current_user: Dict[str, An
         current_em = str(c.get("email") or email or "").strip().lower()
         current_cid = str(c.get("castle_id") or cid or "").strip()
         running_other_count = 0
-        for b_em, bot in list(bot_manager.bots.items()):
+        tasks_alive_map = engine.tasks_alive
+        for b_em, bot in list(engine.bots.items()):
             norm_em = str(b_em or "").strip().lower()
             b_cid = str(getattr(bot, "castle_id", "") or "").strip()
             if norm_em == current_em or (b_cid and b_cid == current_cid):
@@ -1762,8 +1530,7 @@ async def _start_bot_locked(payload: BotStartPayload, current_user: Dict[str, An
             )
             if not belongs_to_owner:
                 continue
-            task = bot_manager.tasks.get(b_em)
-            if getattr(bot, "is_running", False) or (task and not task.done()):
+            if getattr(bot, "is_running", False) or bool(tasks_alive_map.get(b_em, False)):
                 running_other_count += 1
         if running_other_count >= max_allowed:
             raise HTTPException(
@@ -1785,25 +1552,20 @@ async def _start_bot_locked(payload: BotStartPayload, current_user: Dict[str, An
     log.info(f"▶️ بدء تشغيل البوت للحساب: {real_email} (castle_id: {target_cid})")
 
     # تجهيز طابور السجلات وربطه بالبوت منذ لحظة الانطلاق
-    _get_or_create_log_queue(target_cid)
-    _clear_deploying_mark(target_cid, real_email)
+    # يتم تجهيز السجلات وإزالة وسم النشر تلقائياً داخل engine.start_bot
 
     # إطلاق البوت عبر bot_manager مع تمرير كلمة المرور ومعرّف القلعة والمستخدم وكولباك السجلات
     pwd = payload.password or (c.get("password") if c else "")
     target_interval = db.normalize_loop_interval(
         c.get("loop_interval") if c and c.get("loop_interval") is not None else payload.loop_interval
     )
-    started = await bot_manager.start_bot(
+    await engine.start_bot(
         real_email,
         config=effective_config,
         password=pwd,
         castle_id=target_cid,
         user_id=c.get("user_id") or current_user.get("uid"),
         loop_interval=target_interval,
-        log_callback=lambda m, cid_ref=target_cid, em_ref=real_email: (
-            _push_log(cid_ref, m),
-            _push_log(em_ref, m) if cid_ref != em_ref else None
-        ),
     )
     # تحديث الحالة في SQLite
     db.upsert_castle_conn_state(
@@ -1865,31 +1627,14 @@ async def stop_user_bots_api(user_id: str, current_user: Dict[str, Any] = Depend
 
 @app.post("/api/bots/start-all")
 async def start_all_bots_api(current_user: Dict[str, Any] = Depends(require_admin)):
-    """تشغيل جميع الحسابات المؤهلة دفعة واحدة مع احترام الاشتراك والحظر والحصة (للأدمن)"""
-    eligible = _collect_eligible_castles()
-    count = 0
-    for c in eligible:
-        if await _launch_castle_via_manager(c):
-            count += 1
-    return {"status": "starting_all", "count": count}
+    """تشغيل جميع الحسابات المؤهلة تدريجياً مع احترام الاشتراك والحظر والحصة (للأدمن)"""
+    res = await engine.gradual_start()
+    return {"status": "starting_all", "count": int(res.get("total") or 0), **res}
 
 @app.post("/api/bots/stop-all")
 async def stop_all_bots_api(current_user: Dict[str, Any] = Depends(require_admin)):
     """إيقاف جميع البوتات العاملة دفعة واحدة مع إلغاء أي طابور تشغيل تدريجي (للأدمن)"""
-    global _gradual_running, _deploy_mode
-    if _gradual_cancel_event is not None:
-        _gradual_cancel_event.set()
-    if _gradual_task and not _gradual_task.done():
-        _gradual_task.cancel()
-        try:
-            await asyncio.wait_for(_gradual_task, timeout=2.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            pass
-    _gradual_running = False
-    _deploy_mode = False
-    _deploying_cids.clear()
-    _deploying_emails.clear()
-    await bot_manager.stop_all()
+    await engine.internal_stop_all()
     _invalidate_ws_status_cache()
     return {"status": "stopped_all"}
 
@@ -1926,7 +1671,7 @@ def get_bot_status_api(castle_id: str, current_user: Dict[str, Any] = Depends(ge
     c_st = (c.get("conn_state") if c else "idle") or "idle"
     c_msg = (c.get("status_message") if c else "غير قيد التشغيل") or "غير قيد التشغيل"
     raw_st = str(c.get("state") or "").strip().lower() if c else ""
-    is_deploying_row = (castle_id in _deploying_cids) or (c_st == "deploying") or (raw_st == "deploying")
+    is_deploying_row = (castle_id in engine.deploying_cids) or (c_st == "deploying") or (raw_st == "deploying")
     if is_deploying_row:
         return {
             "castle_id": castle_id,
@@ -1974,7 +1719,7 @@ def get_all_bots_status_api(current_user: Dict[str, Any] = Depends(get_current_u
         bot = bot_manager.get_bot(em)
         if bot and bot.is_running:
             statuses[cid] = "running"
-        elif cid in _deploying_cids or c.get("conn_state") == "deploying" or c.get("state") == "deploying":
+        elif cid in engine.deploying_cids or c.get("conn_state") == "deploying" or c.get("state") == "deploying":
             statuses[cid] = "deploying"
         elif c.get("conn_state") in ("error", "sealed"):
             statuses[cid] = c["conn_state"]
@@ -1985,117 +1730,35 @@ def get_all_bots_status_api(current_user: Dict[str, Any] = Depends(get_current_u
 
 
 # ══════════════════════════════════════════════════════════════════
-# 4.5 واجهات النشر الداخلية والتحكم التدريجي (Internal Deploy APIs)
+# 4.5 واجهات النشر الداخلية والتحكم التدريجي والتحديث الساخن (Internal Deploy APIs)
 # ══════════════════════════════════════════════════════════════════
 
 @app.post("/api/internal/deploy-lock", dependencies=[Depends(verify_internal_access)])
-def deploy_lock_endpoint():
+async def deploy_lock_endpoint():
     """قفل وضع النشر لمنع أي تشغيل يدوي جديد أثناء رفع التحديثات."""
-    global _deploy_mode
-    _deploy_mode = True
-    log.warning("🔒 [Deploy Lock] وضع النشر مُفعّل — تم تعليق تشغيل أي بوت جديد حتى انتهاء النشر.")
-    return {"status": "locked", "deploy_mode": True}
+    return await engine.deploy_lock()
 
 
 @app.post("/api/internal/deploy-unlock", dependencies=[Depends(verify_internal_access)])
-def deploy_unlock_endpoint():
+async def deploy_unlock_endpoint():
     """إلغاء وضع النشر والسماح بتشغيل البوتات مجدداً."""
-    global _deploy_mode
-    _deploy_mode = False
-    log.info("🔓 [Deploy Unlock] وضع النشر أُلغي — يمكن تشغيل البوتات مجدداً.")
-    return {"status": "unlocked", "deploy_mode": False}
+    return await engine.deploy_unlock()
 
 
 @app.post("/api/internal/save-running-state", dependencies=[Depends(verify_internal_access)])
 async def save_running_state_endpoint():
     """حفظ جميع البوتات النشطة حالياً في auto_resume.json، وسمها بـ deploying، وإيقافها بأمان قبل الريستارت."""
-    global _deploy_mode, _gradual_running
-    _deploy_mode = True
-
-    if _gradual_cancel_event is not None:
-        _gradual_cancel_event.set()
-    if _gradual_task and not _gradual_task.done():
-        _gradual_task.cancel()
-        try:
-            await asyncio.wait_for(_gradual_task, timeout=2.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            pass
-    _gradual_running = False
-
-    active_entries: List[Dict[str, Any]] = []
-    seen_cids: Set[str] = set()
-    for em, bot in list(bot_manager.bots.items()):
-        task = bot_manager.tasks.get(em)
-        is_alive = bool(
-            bot.is_running
-            or bot.conn_state in ("starting", "running", "connected", "waiting", "reconnecting")
-            or (task and not task.done())
-        )
-        if not is_alive:
-            continue
-        cid = getattr(bot, "castle_id", None) or ""
-        uid = getattr(bot, "user_id", None) or ""
-        if not cid or not uid:
-            c_rec = db.get_castle_by_id(em)
-            if c_rec:
-                cid = cid or str(c_rec.get("castle_id", ""))
-                uid = uid or str(c_rec.get("user_id", ""))
-        if cid and cid not in seen_cids:
-            seen_cids.add(cid)
-            active_entries.append({"castle_id": cid, "user_id": uid, "email": em})
-
-    deploy_msg = "جاري رفع التغييرات إلى السيرفر... سيتم استئناف البوت تلقائياً"
-    if active_entries:
-        _set_deploying_marks(active_entries, deploy_msg)
-        tmp_path = f"{_AUTO_RESUME_FILE}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(active_entries, f, ensure_ascii=False, indent=2)
-        os.replace(tmp_path, _AUTO_RESUME_FILE)
-        log.info(f"💾 [Auto-Resume Prep] تم حفظ {len(active_entries)} بوت نشط ووسمها بـ deploying.")
-    elif os.path.exists(_AUTO_RESUME_FILE):
-        prev_entries = _read_auto_resume_file()
-        if prev_entries:
-            active_entries = prev_entries
-            log.info(f"💾 [Auto-Resume Prep] تم الاحتفاظ بـ {len(active_entries)} بوت من auto_resume.json السابق.")
-
-    try:
-        await bot_manager.stop_all()
-    except Exception as exc:
-        log.warning(f"⚠️ [Auto-Resume Prep] خطأ أثناء إيقاف البوتات: {exc}")
-
-    return {
-        "status": "success",
-        "count": len(active_entries),
-        "castles": [x["castle_id"] for x in active_entries],
-    }
+    res = await engine.save_running_state()
+    _invalidate_ws_status_cache()
+    return res
 
 
 @app.post("/api/internal/gradual-start", dependencies=[Depends(verify_internal_access)])
 async def gradual_start_endpoint():
     """تشغيل تدريجي عشوائي لجميع الحسابات المؤهلة بفاصل 10-15 ثانية وخلط ذكي للمستخدمين."""
-    global _gradual_running, _deploy_mode, _gradual_cancel_event, _gradual_task
-
-    if _gradual_running and _gradual_task and not _gradual_task.done():
-        return {"status": "rejected", "message": "عملية تشغيل تدريجي جارية بالفعل — انتظر انتهاءها أو ألغِها أولاً"}
-
-    eligible = _collect_eligible_castles()
-    if not eligible:
-        return {"status": "empty", "message": "لا توجد حسابات مؤهلة للتشغيل"}
-
-    _gradual_running = True
-    _deploy_mode = True
-    cancel_ev = asyncio.Event()
-    _gradual_cancel_event = cancel_ev
-
-    _set_deploying_marks(eligible, "جاري استئناف البوت تدريجياً... (وضع التحديث)")
-    shuffled = _interleave_shuffle(eligible)
-    _gradual_task = asyncio.create_task(_gradual_start_worker(shuffled, cancel_ev), name="gradual-start")
-
-    return {
-        "status": "started",
-        "total": len(shuffled),
-        "message": f"بدأ التشغيل التدريجي لـ {len(shuffled)} حساب ({int(GRADUAL_DELAY_MIN_SEC)}-{int(GRADUAL_DELAY_MAX_SEC)} ثانية بين كل حساب)",
-    }
+    res = await engine.gradual_start()
+    _invalidate_ws_status_cache()
+    return res
 
 
 @app.post("/api/internal/resume-all-from-db", dependencies=[Depends(verify_internal_access)])
@@ -2107,141 +1770,25 @@ async def resume_all_from_db_endpoint():
 @app.post("/api/internal/stop-all", dependencies=[Depends(verify_internal_access)])
 async def internal_stop_all_endpoint():
     """إيقاف جميع البوتات النشطة وإلغاء أي طابور تشغيل تدريجي وتصفير الحالات في SQLite."""
-    global _gradual_running, _deploy_mode
-
-    if _gradual_cancel_event is not None:
-        _gradual_cancel_event.set()
-    if _gradual_task and not _gradual_task.done():
-        _gradual_task.cancel()
-        try:
-            await asyncio.wait_for(_gradual_task, timeout=2.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            pass
-    _gradual_running = False
-
-    running_count = len(bot_manager.bots)
-    await bot_manager.stop_all()
-    reset_count = db.stop_all_castles_idle_db("تم إيقاف البوت بواسطة المشرف")
-
-    _deploy_mode = False
-    _deploying_cids.clear()
-    _deploying_emails.clear()
+    res = await engine.internal_stop_all()
     _invalidate_ws_status_cache()
-
-    log.info(f"🛑 [Stop-All] تم إيقاف {running_count} بوت وتصفير {reset_count} سجل في SQLite.")
-    return {
-        "status": "stopped",
-        "count": running_count or reset_count,
-        "message": f"تم إيقاف البوتات بنجاح ({running_count} نشط)",
-    }
+    return res
 
 
 @app.post("/api/internal/cancel-start-queue", dependencies=[Depends(verify_internal_access)])
 async def cancel_start_queue_endpoint():
     """إلغاء التشغيل التدريجي الجاري مع إبقاء البوتات التي بدأت فعلاً قيد التشغيل."""
-    global _gradual_running, _deploy_mode
-
-    was_running = bool(_gradual_running and _gradual_task and not _gradual_task.done())
-    if _gradual_cancel_event is not None:
-        _gradual_cancel_event.set()
-    if _gradual_task and not _gradual_task.done():
-        try:
-            await asyncio.wait_for(_gradual_task, timeout=2.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            _gradual_task.cancel()
-
-    _gradual_running = False
-    _deploy_mode = False
-    _deploying_cids.clear()
-    _deploying_emails.clear()
-    db.reset_deploying_castles_to_idle_db("تم إلغاء التشغيل التدريجي")
+    res = await engine.cancel_start_queue(reset_db=True)
     _invalidate_ws_status_cache()
-
-    if was_running:
-        log.info("🛑 [Cancel-Queue] تم إلغاء التشغيل التدريجي مع إبقاء الحسابات الشغالة.")
-        return {"status": "cancelled", "message": "تم إلغاء التشغيل التدريجي. الحسابات التي بدأت بالفعل مستمرة في العمل."}
-    return {"status": "no_op", "message": "لا توجد عملية تشغيل تدريجي جارية حالياً. تم تصفير أي حسابات متبقية."}
+    return res
 
 
 @app.post("/api/internal/restart-all", dependencies=[Depends(verify_internal_access)])
 async def internal_restart_all_endpoint():
     """إيقاف البوتات العاملة حالياً ثم إعادة تشغيلها تدريجياً بأحدث الإعدادات."""
-    global _gradual_running, _deploy_mode, _gradual_cancel_event, _gradual_task
-
-    if _gradual_running and _gradual_task and not _gradual_task.done():
-        return {"status": "rejected", "message": "عملية تشغيل تدريجي جارية بالفعل — انتظر انتهاءها أو ألغِها أولاً"}
-
-    running_castles: List[Dict[str, Any]] = []
-    seen_cids: Set[str] = set()
-    sub_cache: Dict[str, Tuple[bool, str]] = {}
-    user_cache: Dict[str, Optional[Dict[str, Any]]] = {}
-    per_user_count: Dict[str, int] = defaultdict(int)
-    for em, bot in list(bot_manager.bots.items()):
-        task = bot_manager.tasks.get(em)
-        if not (bot.is_running or (task and not task.done())):
-            continue
-        cid = getattr(bot, "castle_id", None) or ""
-        c_rec = db.get_castle_by_id(cid) if cid else db.get_castle_by_id(em)
-        if c_rec:
-            rcid = str(c_rec.get("castle_id", "")).strip()
-            ruid = str(c_rec.get("user_id", "")).strip()
-            rc_st = str(c_rec.get("state") or "").strip().lower()
-            rconn_st = str(c_rec.get("conn_state") or "").strip().lower()
-            if not c_rec.get("is_active", 1) or rc_st in ("pending", "rejected", "error", "sealed", "banned") or rconn_st in ("error", "sealed", "sealed_banned", "banned"):
-                continue
-            if ruid:
-                if ruid not in sub_cache:
-                    sub_cache[ruid] = db.check_user_subscription_db(ruid)
-                if not sub_cache[ruid][0]:
-                    continue
-                if ruid not in user_cache:
-                    user_cache[ruid] = db.get_user(ruid)
-                owner = user_cache[ruid]
-                if owner and not is_super_admin(owner):
-                    max_allowed = max(0, int(owner.get("max_castles") or 0))
-                    if per_user_count[ruid] >= max_allowed:
-                        continue
-                    per_user_count[ruid] += 1
-            if rcid and rcid not in seen_cids:
-                seen_cids.add(rcid)
-                raw_cfg = c_rec.get("config") or {}
-                if isinstance(raw_cfg, str):
-                    try:
-                        raw_cfg = json.loads(raw_cfg) if raw_cfg.strip() else {}
-                    except Exception:
-                        raw_cfg = {}
-                running_castles.append({
-                    "castle_id": rcid,
-                    "user_id": ruid,
-                    "email": str(c_rec.get("email", em)),
-                    "password": c_rec.get("password", ""),
-                    "config": raw_cfg,
-                    "loop_interval": db.normalize_loop_interval(c_rec.get("loop_interval")),
-                })
-
-    if not running_castles:
-        return {"status": "empty", "message": "لا توجد بوتات شغالة حالياً لإعادة تشغيلها"}
-
-    _gradual_running = True
-    _deploy_mode = True
-    cancel_ev = asyncio.Event()
-    _gradual_cancel_event = cancel_ev
-
-    await bot_manager.stop_all()
-    _set_deploying_marks(running_castles, "جاري إعادة تشغيل البوت تدريجياً...")
-    shuffled = _interleave_shuffle(running_castles)
-
-    async def _delayed_restart() -> None:
-        if await _wait_gradual_delay(cancel_ev, 2.0):
-            return
-        await _gradual_start_worker(shuffled, cancel_ev)
-
-    _gradual_task = asyncio.create_task(_delayed_restart(), name="gradual-restart")
-    return {
-        "status": "restarting",
-        "total": len(shuffled),
-        "message": f"جاري إعادة تشغيل {len(shuffled)} بوت تدريجياً ({int(GRADUAL_DELAY_MIN_SEC)}-{int(GRADUAL_DELAY_MAX_SEC)} ثانية بين كل حساب)",
-    }
+    res = await engine.restart_all()
+    _invalidate_ws_status_cache()
+    return res
 
 
 @app.post("/api/internal/direct-start", dependencies=[Depends(verify_internal_access)])
@@ -2254,29 +1801,21 @@ async def internal_direct_start_endpoint(payload: BotStartPayload):
     if payload.config:
         effective_cfg.update(payload.config)
     pwd = payload.password or (c.get("password", "") if c else "")
-    ok = await _launch_castle_via_manager({
+    ok = await engine.launch_castle({
         "castle_id": target_cid,
         "user_id": (c.get("user_id") if c else payload.user_id) or "admin_default",
         "email": target_email,
         "password": pwd,
         "config": effective_cfg,
     })
+    _invalidate_ws_status_cache([target_cid])
     return {"status": "started" if ok else "already_running", "castle_id": target_cid, "email": target_email}
 
 
 @app.get("/api/internal/debug-state", dependencies=[Depends(verify_internal_access)])
 def debug_state_endpoint():
-    """استعراض الحالة الداخلية للبوتات ووضع النشر للتشخيص السريع."""
-    return {
-        "deploy_mode": _deploy_mode,
-        "gradual_running": _gradual_running,
-        "deploying_count": len(_deploying_cids),
-        "deploying_cids": sorted(_deploying_cids),
-        "auto_resume_pending": os.path.exists(_AUTO_RESUME_FILE),
-        "active_bots_count": len(bot_manager.bots),
-        "active_emails": list(bot_manager.bots.keys()),
-        "tasks_alive": {em: (not t.done()) for em, t in bot_manager.tasks.items()},
-    }
+    """استعراض الحالة الداخلية للبوتات ووضع النشر وتاريخ التحديثات الساخنة للتشخيص السريع."""
+    return engine.get_debug_state()
 
 
 class ReloadTasksPayload(BaseModel):
@@ -2286,9 +1825,14 @@ class ReloadTasksPayload(BaseModel):
 @app.post("/api/internal/reload-tasks", dependencies=[Depends(verify_internal_access)])
 async def internal_reload_tasks_endpoint(payload: Optional[ReloadTasksPayload] = None):
     modules = payload.modules if payload is not None else None
-    result = reload_task_modules(modules)
-    result["active_bots_untouched"] = len(bot_manager.bots)
-    return result
+    return await engine.hot_reload(modules=modules, tasks_only=True)
+
+
+@app.post("/api/internal/hot-reload", dependencies=[Depends(verify_internal_access)])
+async def internal_hot_reload_endpoint(payload: Optional[ReloadTasksPayload] = None):
+    """تحديث ساخن موحّد وآمن للوحدات المصنّفة داخل محرك البوتات بدون إيقاف أي قلعة."""
+    modules = payload.modules if payload is not None else None
+    return await engine.hot_reload(modules=modules, tasks_only=False)
 
 # ══════════════════════════════════════════════════════════════════
 # 5. حقن الأوامر المباشرة والفحص (Direct Command Injection API)
@@ -2300,37 +1844,13 @@ async def send_game_command_api(payload: SendCmdPayload, current_user: Dict[str,
     إرسال أمر مباشر ومخصص إلى خادم اللعبة واستلام الرد اللحظي فوراً:
     مثال: cmd=1005 (تدريب أو جمع جنود), cmd=1037 (نبض), cmd=1002 (بيانات القلعة)
     """
-    # 1. إذا كان البوت متصلاً في الذاكرة الحية، نستخدم دالة query غير المتزامنة
-    bot = bot_manager.get_bot(payload.email)
-    if bot and bot.conn and bot.conn.is_connected:
-        try:
-            resp = await bot.conn.query(
-                str(payload.cmd),
-                str(payload.subcmd),
-                payload.data or {},
-                timeout=8.0
-            )
-            return {"status": "ok", "source": "live_connection", "response": resp}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"فشل إرسال الأمر عبر الاتصال الحي: {e}")
-
-    # 2. إذا لم يكن البوت متصلاً في الذاكرة، نرسل عبر العميل المباشر RosClient
     try:
-        def _exec_direct():
-            client = RosClient(email=payload.email)
-            try:
-                res = client.execute_command(
-                    str(payload.cmd),
-                    str(payload.subcmd),
-                    payload.data or {}
-                )
-                return res
-            finally:
-                client.close()
-
-        loop = asyncio.get_running_loop()
-        resp = await loop.run_in_executor(None, _exec_direct)
-        return {"status": "ok", "source": "direct_client", "response": resp}
+        return await engine.send_game_command(
+            payload.email,
+            str(payload.cmd),
+            str(payload.subcmd),
+            payload.data or {},
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"فشل تنفيذ الأمر المباشر: {e}")
 
@@ -2355,8 +1875,8 @@ def admin_stats(admin: Dict[str, Any] = Depends(require_admin)):
     }
 
 @app.get("/api/admin/users")
-def admin_users(admin: Dict[str, Any] = Depends(require_admin)):
-    """قائمة المستخدمين مع أعداد القلاع الفعلية والقلاع الشغالة الآن لكل مستخدم."""
+def admin_users(admin: Dict[str, Any] = Depends(require_any_admin)):
+    """قائمة المستخدمين مع أعداد القلاع الفعلية ومحفظة الباقات لكل مستخدم (0 N+1)."""
     admin_email = (admin.get("email") or "").strip().lower()
     live_bots = bot_manager.list_all_bots()
     users = db.get_all_users(
@@ -2364,7 +1884,207 @@ def admin_users(admin: Dict[str, Any] = Depends(require_admin)):
         exclude_email=admin_email,
         live_bots=live_bots,
     )
+    subs_map = db.get_all_users_subscriptions_map()
+    req_map = db.get_all_users_requested_packages_map()
+    for u in users:
+        u_uid = str(u.get("uid") or "")
+        u["subscriptions"] = subs_map.get(u_uid, [])
+        u["requested_packages_summary"] = req_map.get(u_uid, [])
     return {"status": "ok", "users": users}
+
+
+# ─── إدارة الباقات المركزية (المشرف الرئيسي فقط: SuperAdmin) ──────────────────
+
+@app.post("/api/admin/packages")
+def admin_create_package(payload: PackageUpsertPayload, admin: Dict[str, Any] = Depends(require_admin)):
+    """إنشاء باقة اشتراك جديدة (حصرياً للمشرف الرئيسي)."""
+    try:
+        pkg = db.create_package(payload.model_dump())
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    db.log_subscription_audit(
+        actor_uid=str(admin.get("uid") or ""),
+        actor_email=str(admin.get("email") or ""),
+        target_uid=f"pkg:{pkg['id']}",
+        action="create_package",
+        details={"package_id": pkg["id"], "tasks_count": len(pkg.get("allowed_tasks") or [])},
+    )
+    return {"status": "ok", "package": pkg}
+
+
+@app.put("/api/admin/packages/{package_id}")
+def admin_update_package(package_id: str, payload: PackageUpsertPayload, admin: Dict[str, Any] = Depends(require_admin)):
+    """تعديل باقة ومهامها المسموحة (يُطبّق تلقائياً مع بداية الدورة القادمة لكل قلعة)."""
+    try:
+        pkg = db.update_package(package_id, payload.model_dump(exclude_none=True))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    db.log_subscription_audit(
+        actor_uid=str(admin.get("uid") or ""),
+        actor_email=str(admin.get("email") or ""),
+        target_uid=f"pkg:{package_id}",
+        action="update_package",
+        details={"package_id": package_id, "tasks_count": len(pkg.get("allowed_tasks") or []), "is_trial_default": pkg.get("is_trial_default")},
+    )
+    return {"status": "ok", "package": pkg}
+
+
+@app.delete("/api/admin/packages/{package_id}")
+def admin_delete_package(package_id: str, admin: Dict[str, Any] = Depends(require_admin)):
+    """حذف باقة غير مستخدمة (حصرياً للمشرف الرئيسي)."""
+    try:
+        ok = db.delete_package(package_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not ok:
+        raise HTTPException(status_code=404, detail="الباقة غير موجودة")
+    db.log_subscription_audit(
+        actor_uid=str(admin.get("uid") or ""),
+        actor_email=str(admin.get("email") or ""),
+        target_uid=f"pkg:{package_id}",
+        action="delete_package",
+        details={"package_id": package_id},
+    )
+    return {"status": "ok", "message": "تم حذف الباقة بنجاح"}
+
+
+def _assert_admin_can_manage_user(admin: Dict[str, Any], target_user: Dict[str, Any]) -> None:
+    """التحقق من صلاحية مشرف التاجر لإدارة عملاء نطاقه فقط (السوبر أدمن يدير الجميع)."""
+    if is_super_admin(admin):
+        return
+    m_cfg = get_tenant_by_admin_email(str(admin.get("email") or ""))
+    if not m_cfg:
+        raise HTTPException(status_code=403, detail="غير مصرح بإدارة هذا المستخدم")
+    allowed_domains = {clean_domain(d) for d in (m_cfg.get("domains") or []) if d}
+    target_dom = clean_domain(str(target_user.get("tenant_domain") or ""))
+    if not target_dom or target_dom not in allowed_domains:
+        raise HTTPException(status_code=403, detail="لا يمكنك إدارة مستخدم خارج نطاقك")
+
+
+# ─── إدارة محفظة اشتراكات المستخدم (المشرف الرئيسي + مشرفو التجار) ────────────
+
+@app.get("/api/admin/users/{uid}/subscriptions")
+def admin_list_user_subscriptions(uid: str, admin: Dict[str, Any] = Depends(require_any_admin)):
+    target = db.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    _assert_admin_can_manage_user(admin, target)
+    return {"status": "ok", "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
+
+
+@app.post("/api/admin/users/{uid}/subscriptions")
+def admin_add_user_subscription(
+    uid: str,
+    payload: UserSubscriptionCreatePayload,
+    admin: Dict[str, Any] = Depends(require_any_admin),
+):
+    """إضافة باقة جديدة إلى محفظة اشتراكات العميل (يدعم تعدد الباقات في نفس الحساب)."""
+    target = db.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    _assert_admin_can_manage_user(admin, target)
+    if payload.expires_at:
+        exp_iso = payload.expires_at
+    else:
+        days_val = max(1, int(payload.days or 30))
+        exp_iso = (datetime.now(timezone.utc) + timedelta(days=days_val)).isoformat()
+    try:
+        sub = db.add_user_subscription(
+            user_id=uid,
+            package_id=payload.package_id,
+            max_castles=max(1, int(payload.max_castles or 1)),
+            expires_at=exp_iso,
+            is_trial=bool(payload.is_trial),
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _invalidate_ws_status_cache()
+    db.log_subscription_audit(
+        actor_uid=str(admin.get("uid") or ""),
+        actor_email=str(admin.get("email") or ""),
+        target_uid=uid,
+        action="add_user_subscription",
+        details={"sub_id": sub["id"], "package_id": sub["package_id"], "max_castles": sub["max_castles"], "expires_at": sub["expires_at"]},
+    )
+    return {"status": "ok", "subscription": sub, "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
+
+
+@app.put("/api/admin/users/{uid}/subscriptions/{sub_id}")
+async def admin_update_user_subscription(
+    uid: str,
+    sub_id: int,
+    payload: UserSubscriptionUpdatePayload,
+    admin: Dict[str, Any] = Depends(require_any_admin),
+):
+    """تعديل/تمديد اشتراك محدد في محفظة العميل وإيقاف القلاع الزائدة فقط."""
+    target = db.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    _assert_admin_can_manage_user(admin, target)
+    exp_iso = payload.expires_at
+    if exp_iso is None and payload.days is not None:
+        exp_iso = (datetime.now(timezone.utc) + timedelta(days=max(0, int(payload.days)))).isoformat()
+    try:
+        updated, stopped_cids = db.update_user_subscription_entry(
+            sub_id=sub_id,
+            user_id=uid,
+            package_id=payload.package_id,
+            max_castles=payload.max_castles,
+            expires_at=exp_iso,
+            status=payload.status,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    for cid in stopped_cids:
+        c_rec = db.get_castle_by_id(cid)
+        if c_rec and c_rec.get("email"):
+            try:
+                await bot_manager.stop_bot(c_rec["email"])
+            except Exception:
+                pass
+    _invalidate_ws_status_cache(stopped_cids or None)
+    db.log_subscription_audit(
+        actor_uid=str(admin.get("uid") or ""),
+        actor_email=str(admin.get("email") or ""),
+        target_uid=uid,
+        action="update_user_subscription",
+        details={"sub_id": sub_id, "package_id": updated.get("package_id"), "max_castles": updated.get("max_castles"), "expires_at": updated.get("expires_at"), "stopped_cids": stopped_cids},
+    )
+    return {"status": "ok", "subscription": updated, "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
+
+
+@app.delete("/api/admin/users/{uid}/subscriptions/{sub_id}")
+async def admin_delete_user_subscription(
+    uid: str,
+    sub_id: int,
+    admin: Dict[str, Any] = Depends(require_any_admin),
+):
+    """حذف اشتراك من محفظة العميل وإيقاف القلاع التي لم يبقَ لها اشتراك سارٍ."""
+    target = db.get_user(uid)
+    if not target:
+        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    _assert_admin_can_manage_user(admin, target)
+    try:
+        stopped_cids = db.delete_user_subscription_entry(sub_id=sub_id, user_id=uid)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    for cid in stopped_cids:
+        c_rec = db.get_castle_by_id(cid)
+        if c_rec and c_rec.get("email"):
+            try:
+                await bot_manager.stop_bot(c_rec["email"])
+            except Exception:
+                pass
+    _invalidate_ws_status_cache(stopped_cids or None)
+    db.log_subscription_audit(
+        actor_uid=str(admin.get("uid") or ""),
+        actor_email=str(admin.get("email") or ""),
+        target_uid=uid,
+        action="delete_user_subscription",
+        details={"sub_id": sub_id, "stopped_cids": stopped_cids},
+    )
+    return {"status": "ok", "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
 
 @app.get("/api/admin/merchants/overview")
 def admin_merchants(admin: Dict[str, Any] = Depends(require_admin)):
@@ -2558,8 +2278,7 @@ async def admin_delete_user(uid: str, admin: Dict[str, Any] = Depends(require_ad
     db.delete_user(uid)
 
     try:
-        from proxy import remove_user_proxy_bindings
-        remove_user_proxy_bindings(uid, target_emails)
+        await engine.proxy_call("remove_user_bindings", {"user_id": uid, "emails": target_emails})
     except Exception:
         pass
 
@@ -2699,15 +2418,13 @@ def _build_admin_live_bots_payload(use_meta_cache: bool = False) -> Dict[str, An
 
         if not p.get("real_ip"):
             try:
-                from proxy import get_proxy_ip_for_email, is_proxy_enabled
-                if is_proxy_enabled():
+                if engine.proxy_call_sync("is_enabled"):
                     raw_em = p.get("email") or ""
-                    resolved_ip = get_proxy_ip_for_email(raw_em) or "direct"
+                    resolved_ip = engine.proxy_call_sync("get_proxy_ip_for_email", {"email": raw_em}) or "direct"
                     p["real_ip_type"] = "socks5" if resolved_ip != "direct" else "direct"
                     p["is_proxied"] = (resolved_ip != "direct")
                 else:
-                    from proxy import get_server_public_ip
-                    resolved_ip = get_server_public_ip()
+                    resolved_ip = engine.proxy_call_sync("get_server_public_ip") or "direct"
                     p["real_ip_type"] = "direct"
                     p["is_proxied"] = False
                 p["real_ip"] = resolved_ip
@@ -2790,78 +2507,27 @@ def admin_live_bots(admin: Dict[str, Any] = Depends(require_admin)):
 @app.post("/api/admin/live-processes/start-eligible")
 async def admin_start_eligible_gradual(admin: Dict[str, Any] = Depends(require_admin)):
     """تشغيل جميع القلاع الموافق عليها والمؤهلة وغير الشغالة حالياً بنفس آلية التشغيل التدريجي الآمن."""
-    global _gradual_running, _gradual_cancel_event, _gradual_task
-
-    if _gradual_running and _gradual_task and not _gradual_task.done():
-        return {
-            "status": "already_running",
-            "gradual_startup": _get_gradual_progress_snapshot(),
-            "message": "عملية تشغيل تدريجي جارية بالفعل",
-        }
-
-    eligible_idle = _collect_idle_eligible_castles()
-    if not eligible_idle:
-        return {
-            "status": "empty",
-            "total": 0,
-            "gradual_startup": _get_gradual_progress_snapshot(),
-            "message": "لا توجد قلاع مؤهلة متوقفة للتشغيل حالياً",
-        }
-
-    _gradual_running = True
-    cancel_ev = asyncio.Event()
-    _gradual_cancel_event = cancel_ev
-    shuffled = _interleave_shuffle(eligible_idle)
-    _gradual_progress["running"] = True
-    _gradual_progress["total"] = len(shuffled)
-    _gradual_progress["started"] = 0
-    _gradual_progress["skipped"] = 0
-    _gradual_task = asyncio.create_task(_gradual_start_worker(shuffled, cancel_ev), name="admin-gradual-start-eligible")
-
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid="*",
-        action="admin_gradual_start_eligible",
-        details={"total": len(shuffled)},
-    )
-    log.info(f"🚀 [Admin-Gradual] بدء التشغيل التدريجي لـ {len(shuffled)} قلعة جاهزة غير مشغّلة ({int(GRADUAL_DELAY_MIN_SEC)}-{int(GRADUAL_DELAY_MAX_SEC)} ثانية عشوائياً).")
-    return {
-        "status": "started",
-        "total": len(shuffled),
-        "gradual_startup": _get_gradual_progress_snapshot(),
-        "message": f"بدأ التشغيل التدريجي لـ {len(shuffled)} قلعة جاهزة",
-    }
+    res = await engine.gradual_start_idle()
+    if res.get("status") == "started":
+        db.log_subscription_audit(
+            actor_uid=str(admin.get("uid") or ""),
+            actor_email=str(admin.get("email") or ""),
+            target_uid="*",
+            action="admin_gradual_start_eligible",
+            details={"total": res.get("total", 0)},
+        )
+    return res
 
 
 @app.post("/api/admin/live-bots/cancel-gradual")
 @app.post("/api/admin/live-processes/cancel-gradual")
 async def admin_cancel_gradual_start(admin: Dict[str, Any] = Depends(require_admin)):
     """إلغاء طابور التشغيل التدريجي الجاري مع إبقاء البوتات التي بدأت بالفعل قيد التشغيل."""
-    global _gradual_running, _deploy_mode
-
-    was_running = bool(_gradual_running and _gradual_task and not _gradual_task.done())
-    if _gradual_cancel_event is not None:
-        _gradual_cancel_event.set()
-    if _gradual_task and not _gradual_task.done():
-        try:
-            await asyncio.wait_for(_gradual_task, timeout=2.0)
-        except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
-            _gradual_task.cancel()
-
-    _gradual_running = False
-    _deploy_mode = False
-    _gradual_progress["running"] = False
-    _gradual_progress["total"] = 0
-    _gradual_progress["started"] = 0
-    _gradual_progress["skipped"] = 0
-    _deploying_cids.clear()
-    _deploying_emails.clear()
+    res = await engine.cancel_start_queue(reset_db=False)
     _invalidate_ws_status_cache()
-
     return {
-        "status": "cancelled" if was_running else "no_op",
-        "gradual_startup": _get_gradual_progress_snapshot(),
+        "status": res.get("status", "no_op"),
+        "gradual_startup": res.get("gradual_startup") or _get_gradual_progress_snapshot(),
     }
 
 @app.get("/api/admin/users-castles")
@@ -2918,22 +2584,20 @@ def admin_banned_castles(admin: Dict[str, Any] = Depends(require_admin)):
 @app.get("/api/admin/proxies")
 def admin_proxies(admin: Dict[str, Any] = Depends(require_admin)):
     """استعلام قائمة البروكسيات مع عدد القلاع والمستخدمين المربوطين بكل IP."""
-    from proxy import proxy_status
-    return proxy_status()
+    return engine.proxy_call_sync("status")
 
 @app.post("/api/admin/proxies/test")
 async def admin_test_proxy(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
     """فحص نفق SOCKS5 لعنوان بروكسي معين وقياس البينج فوراً."""
     proxy_url = str(payload.get("proxy_url", "") or "").strip()
-    from proxy import test_single_proxy
-    return await test_single_proxy(proxy_url)
+    return await engine.proxy_call("test_single", {"proxy_url": proxy_url})
 
 
 def _count_running_bots(emails: List[str]) -> int:
     """عدد القلاع الشغالة حالياً من قائمة إيميلات (قراءة من الذاكرة الحية فقط)."""
     running = 0
     for em in emails:
-        bot = bot_manager.get_bot(em)
+        bot = engine.get_bot(em)
         if bot and getattr(bot, "is_running", False):
             running += 1
     return running
@@ -2951,14 +2615,13 @@ def _proxy_op_response(result: Dict[str, Any]) -> Dict[str, Any]:
 @app.get("/api/admin/proxies/lookup")
 def admin_proxy_lookup(q: str = Query(""), admin: Dict[str, Any] = Depends(require_admin)):
     """بحث بالإيميل أو اسم المستخدم/القلعة لمعرفة البروكسي المخصص لكل قلعة."""
-    from proxy import get_proxy_ips
-    ips = get_proxy_ips()
+    ips = engine.proxy_call_sync("get_ips") or []
     items: List[Dict[str, Any]] = []
     for c in db.search_castles_with_owner(q, limit=20):
         idx = c.get("proxy_index")
         has_idx = idx is not None and int(idx) >= 0 and len(ips) > 0
         info = c.get("castle_info") or {}
-        bot = bot_manager.get_bot(c.get("email") or "")
+        bot = engine.get_bot(c.get("email") or "")
         items.append({
             "castle_id": c.get("castle_id"),
             "email": c.get("email") or "",
@@ -2980,53 +2643,79 @@ def admin_proxy_lookup(q: str = Query(""), admin: Dict[str, Any] = Depends(requi
 @app.post("/api/admin/proxies/assign-castle")
 def admin_proxy_assign_castle(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
     """نقل قلعة واحدة إلى بروكسي يختاره الأدمن يدوياً (يسري عند أول اتصال جديد للقلعة)."""
-    from proxy import assign_castle_to_proxy
-    return _proxy_op_response(assign_castle_to_proxy(
-        str(payload.get("castle_email", "") or ""), payload.get("proxy_index")
-    ))
+    return _proxy_op_response(engine.proxy_call_sync("assign_castle", {
+        "castle_email": str(payload.get("castle_email", "") or ""),
+        "proxy_index": payload.get("proxy_index"),
+    }))
 
 
 @app.post("/api/admin/proxies/assign-user")
 def admin_proxy_assign_user(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
     """نقل كل قلاع مستخدم إلى بروكسي يختاره الأدمن يدوياً."""
-    from proxy import assign_user_to_proxy
-    return _proxy_op_response(assign_user_to_proxy(
-        str(payload.get("user_id", "") or ""), payload.get("proxy_index")
-    ))
+    return _proxy_op_response(engine.proxy_call_sync("assign_user", {
+        "user_id": str(payload.get("user_id", "") or ""),
+        "proxy_index": payload.get("proxy_index"),
+    }))
 
 
 @app.post("/api/admin/proxies/drain")
 def admin_proxy_drain(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
-    """إخلاء بروكسي: نقل كل قلاعه لبقية البروكسيات بتوزيع متوازن."""
-    from proxy import drain_proxy
-    return _proxy_op_response(drain_proxy(payload.get("proxy_index")))
+    """إخلاء وتعطيل دائم لبروكسي واحد أو عدة بروكسيات دفعة واحدة بهوية الـ IP (مع التوافق العكسي لـ proxy_index)."""
+    raw_ips = payload.get("proxy_ips")
+    proxy_ips: List[str] = []
+    if isinstance(raw_ips, list):
+        proxy_ips.extend(str(ip or "").strip() for ip in raw_ips if str(ip or "").strip())
+    single_ip = str(payload.get("proxy_ip", "") or "").strip()
+    if single_ip:
+        proxy_ips.append(single_ip)
+
+    raw_indices = payload.get("proxy_indices")
+    proxy_indices: List[Any] = []
+    if isinstance(raw_indices, list):
+        proxy_indices.extend(raw_indices)
+    if payload.get("proxy_index") is not None:
+        proxy_indices.append(payload.get("proxy_index"))
+
+    return _proxy_op_response(engine.proxy_call_sync("drain", {
+        "proxy_ips": proxy_ips or None,
+        "proxy_indices": proxy_indices or None,
+    }))
+
+
+@app.post("/api/admin/proxies/restore")
+def admin_proxy_restore(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
+    """إعادة تفعيل بروكسي مُخلى بأمر صريح من الأدمن (يفتحه للاستخدام المستقبلي دون تحريك القلاع الحالية)."""
+    return _proxy_op_response(engine.proxy_call_sync("restore", {
+        "proxy_ip": str(payload.get("proxy_ip", "") or "").strip() or None,
+        "proxy_index": payload.get("proxy_index"),
+    }))
 
 
 @app.post("/api/admin/proxies/unbind")
 def admin_proxy_unbind(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
     """إزالة ارتباط قلعة أو مستخدم ليُعاد تخصيصه تلقائياً عند أول اتصال."""
-    from proxy import unbind_castle, unbind_user
     castle_email = str(payload.get("castle_email", "") or "").strip()
     user_id = str(payload.get("user_id", "") or "").strip()
     if castle_email:
-        return _proxy_op_response(unbind_castle(castle_email))
+        return _proxy_op_response(engine.proxy_call_sync("unbind_castle", {"castle_email": castle_email}))
     if user_id:
-        return _proxy_op_response(unbind_user(user_id))
+        return _proxy_op_response(engine.proxy_call_sync("unbind_user", {"user_id": user_id}))
     raise HTTPException(status_code=400, detail="يجب تحديد قلعة أو مستخدم")
 
 
 @app.get("/api/admin/proxies/webshare-accounts")
 def admin_list_webshare_accounts(admin: Dict[str, Any] = Depends(require_admin)):
     """استعلام قائمة حسابات Webshare المحفوظة والحساب المعتمد حالياً."""
-    from proxy import list_webshare_accounts
-    return list_webshare_accounts()
+    return engine.proxy_call_sync("list_webshare_accounts")
 
 
 @app.post("/api/admin/proxies/webshare-accounts")
 def admin_add_webshare_account(payload: Dict[str, Any], admin: Dict[str, Any] = Depends(require_admin)):
     """إضافة حساب Webshare جديد (اسم + API Key)."""
-    from proxy import add_webshare_account
-    res = add_webshare_account(str(payload.get("name", "") or ""), str(payload.get("api_key", "") or ""))
+    res = engine.proxy_call_sync("add_webshare_account", {
+        "name": str(payload.get("name", "") or ""),
+        "api_key": str(payload.get("api_key", "") or ""),
+    })
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("msg") or "فشل إضافة الحساب")
     return {"status": "ok", **res}
@@ -3035,8 +2724,7 @@ def admin_add_webshare_account(payload: Dict[str, Any], admin: Dict[str, Any] = 
 @app.delete("/api/admin/proxies/webshare-accounts/{account_id}")
 def admin_delete_webshare_account(account_id: str, admin: Dict[str, Any] = Depends(require_admin)):
     """حذف حساب Webshare غير نشط."""
-    from proxy import delete_webshare_account
-    res = delete_webshare_account(account_id)
+    res = engine.proxy_call_sync("delete_webshare_account", {"account_id": account_id})
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("msg") or "فشل حذف الحساب")
     return {"status": "ok", **res}
@@ -3045,8 +2733,7 @@ def admin_delete_webshare_account(account_id: str, admin: Dict[str, Any] = Depen
 @app.post("/api/admin/proxies/webshare-accounts/{account_id}/activate")
 def admin_activate_webshare_account(account_id: str, admin: Dict[str, Any] = Depends(require_admin)):
     """اعتماد حساب Webshare وفك ربط القلاع من الحساب السابق لتتوزع تلقائياً على بروكسيات الحساب الجديد."""
-    from proxy import activate_webshare_account
-    res = activate_webshare_account(account_id)
+    res = engine.proxy_call_sync("activate_webshare_account", {"account_id": account_id})
     if not res.get("ok"):
         raise HTTPException(status_code=400, detail=res.get("msg") or "فشل اعتماد الحساب")
     return {"status": "ok", **res}
@@ -3054,19 +2741,19 @@ def admin_activate_webshare_account(account_id: str, admin: Dict[str, Any] = Dep
 @app.get("/api/admin/network-mode")
 def admin_network_mode(admin: Dict[str, Any] = Depends(require_admin)):
     """استعلام نمط الشبكة المعتمد (residential أو free أو direct)."""
-    from proxy import get_network_mode, is_proxy_enabled, proxy_status
-    status = proxy_status()
+    status_info = engine.proxy_call_sync("status") or {}
+    mode_info = engine.proxy_call_sync("get_network_mode") or {}
     return {
         "status": "ok",
-        "network_mode": get_network_mode(),
-        "server_ip": status.get("server_ip", ""),
-        "enabled": is_proxy_enabled(),
-        "total_proxies": status.get("total_proxies", 0),
-        "residential_count": status.get("residential_count", 0),
-        "free_count": status.get("free_count", 0),
-        "active_pool_name": status.get("active_pool_name", ""),
-        "total_bound_castles": status.get("total_bound_castles", 0),
-        "total_bound_users": status.get("total_bound_users", 0),
+        "network_mode": mode_info.get("mode", "direct"),
+        "server_ip": status_info.get("server_ip", ""),
+        "enabled": bool(mode_info.get("enabled", False)),
+        "total_proxies": status_info.get("total_proxies", 0),
+        "residential_count": status_info.get("residential_count", 0),
+        "free_count": status_info.get("free_count", 0),
+        "active_pool_name": status_info.get("active_pool_name", ""),
+        "total_bound_castles": status_info.get("total_bound_castles", 0),
+        "total_bound_users": status_info.get("total_bound_users", 0),
     }
 
 @app.post("/api/admin/network-mode/toggle")
@@ -3076,8 +2763,8 @@ def admin_toggle_network_mode(payload: Dict[str, Any], admin: Dict[str, Any] = D
     if mode not in ("direct", "socks5", "residential", "free"):
         raise HTTPException(status_code=400, detail="نمط الشبكة غير صالح (يجب أن يكون residential أو free أو direct)")
 
-    from proxy import set_network_mode
-    active_mode = set_network_mode(mode)
+    res = engine.proxy_call_sync("set_network_mode", {"mode": mode}) or {}
+    active_mode = res.get("mode", mode)
     if active_mode == "residential":
         label = "البروكسيات السكنية المدفوعة (Static Residential)"
     elif active_mode == "free":
@@ -3138,31 +2825,27 @@ async def ws_logs(websocket: WebSocket, castle_id: str):
     if auth_ctx is None:
         return
     await websocket.accept()
-    log_q = _get_or_create_log_queue(castle_id)
 
     # إرسال رسالة ترحيبية فورية
     await websocket.send_text(f"[{datetime.now().strftime('%H:%M:%S')}] تم الاتصال بقناة سجلات القلعة ({castle_id})")
 
     c = auth_ctx["castle"] or db.get_castle_by_id(castle_id)
     email = c.get("email") if c else castle_id
+    last_seq = 0
 
     try:
         while True:
-            # التأكد المستمر من ربط كولباك السجل بالبوت الحالي في الذاكرة
-            bot = bot_manager.get_bot(email)
-            if bot and bot._log_callback is None:
-                bot._log_callback = lambda m, cid_ref=castle_id: _push_log(cid_ref, m)
-
-            # فحص إذا وُجدت أسطر سجلات في الطابور
-            lines = []
-            while not log_q.empty() and len(lines) < 20:
-                try:
-                    lines.append(log_q.get_nowait())
-                except queue.Empty:
-                    break
-
-            for line in lines:
-                await websocket.send_text(line)
+            try:
+                batch = await engine.get_logs(castle_id, email=email, after_seq=last_seq, limit=25)
+                lines = batch.get("lines") or []
+                for seq, line in lines:
+                    await websocket.send_text(str(line))
+                    if seq > last_seq:
+                        last_seq = seq
+                if batch.get("last_seq", 0) > last_seq:
+                    last_seq = int(batch["last_seq"])
+            except Exception:
+                pass
 
             await asyncio.sleep(0.5)
     except (WebSocketDisconnect, asyncio.CancelledError):
@@ -3230,7 +2913,7 @@ async def ws_single_castle_status(websocket: WebSocket, castle_id: str):
 
                 c_st = (c_data.get("conn_state") if c_data else "idle") or "idle"
                 c_msg = (c_data.get("status_message") if c_data else "غير قيد التشغيل") or "غير قيد التشغيل"
-                is_deploying_db = (castle_id in _deploying_cids) or (c_st == "deploying") or bool(c_data and c_data.get("state") == "deploying")
+                is_deploying_db = (castle_id in engine.deploying_cids) or (c_st == "deploying") or bool(c_data and c_data.get("state") == "deploying")
                 if is_deploying_db:
                     payload = {
                         "status": "deploying",
@@ -3311,15 +2994,16 @@ async def ws_status(websocket: WebSocket, user_id: Optional[str] = None):
                     refresh_counter = 0
                     allowed_emails = _own_emails()
             statuses: Dict[str, str] = {}
-            for em in list(_deploying_emails):
+            dep_emails = engine.deploying_emails
+            for em in list(dep_emails):
                 if is_admin or str(em).strip().lower() in allowed_emails:
                     statuses[em] = "deploying"
-            for email, bot in list(bot_manager.bots.items()):
+            for email, bot in list(engine.bots.items()):
                 if not is_admin and str(email).strip().lower() not in allowed_emails:
                     continue
                 if bot.is_running:
                     statuses[email] = "running"
-                elif email.lower() in _deploying_emails:
+                elif email.lower() in dep_emails:
                     statuses[email] = "deploying"
                 else:
                     statuses[email] = "idle"

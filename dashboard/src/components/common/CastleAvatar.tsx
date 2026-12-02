@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { clsx } from 'clsx'
 
 export type CastleVisualStatus = 'idle' | 'running' | 'waiting' | 'deploying' | 'disconnected' | 'error'
@@ -58,7 +58,7 @@ const CASTLE_DROP_SHADOW: Record<CastleVisualStatus, string> = {
   error: 'castle-skin-shadow-error',
 }
 
-export function CastleAvatar({
+function CastleAvatarInner({
   castleId,
   avatar = '',
   castleSkin,
@@ -148,3 +148,5 @@ export function CastleAvatar({
     </div>
   )
 }
+
+export const CastleAvatar = React.memo(CastleAvatarInner)

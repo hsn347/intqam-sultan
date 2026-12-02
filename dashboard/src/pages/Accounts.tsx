@@ -1,6 +1,6 @@
-import React, { useState, useMemo, useEffect, useCallback, useDeferredValue } from 'react'
+import React, { useState, useMemo, useEffect, useCallback, useDeferredValue, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Search, Square, Plus, Clock, SlidersHorizontal, Users, ShieldAlert, AlertTriangle, CheckCheck, Loader2, Crown } from 'lucide-react'
+import { Search, Square, Plus, Clock, SlidersHorizontal, Users, ShieldAlert, AlertTriangle, CheckCheck, Loader2, Crown, Package } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Layout } from '../components/layout/Layout'
 import { CastleCard } from '../components/accounts/CastleCard'
@@ -9,15 +9,27 @@ import { AddCastleModal } from '../components/accounts/AddCastleModal'
 import { EditCastleModal } from '../components/accounts/EditCastleModal'
 import { ConfirmStopModal } from '../components/accounts/ConfirmStopModal'
 import { ConfirmDeleteCastleModal } from '../components/accounts/ConfirmDeleteCastleModal'
+import { PackageCastlesModal } from '../components/settings/PackagesWalletSection'
 import { useAuth } from '../hooks/useAuth'
-import { useCastles, useUpdateBotState, useBotControl, useStopUserBots, useDeleteCastle, useBatchUpdateCastleConfigs } from '../hooks/useCastles'
+import {
+  useCastles,
+  useStopUserBots,
+  useDeleteCastle,
+  useBatchUpdateCastleConfigs,
+  useUserWallet,
+  useUpdateSubscriptionCastles,
+} from '../hooks/useCastles'
+import { getLocalizedPkgName } from '../lib/botApi'
 import { Castle, CastleConfig } from '../types'
 import toast from 'react-hot-toast'
 
 export function AccountsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { user } = useAuth()
   const uid = user?.uid ?? ''
+  const { data: wallet = [] } = useUserWallet(uid, Boolean(uid))
+  const activeWallet = useMemo(() => wallet.filter(w => w.is_valid), [wallet])
+  const hasActiveWallet = activeWallet.length > 0
 
   const [search, setSearch] = useState('')
   const deferredSearch = useDeferredValue(search)
@@ -25,23 +37,26 @@ export function AccountsPage() {
   const [editingCastle, setEditingCastle] = useState<Castle | null>(null)
   const [deletingTarget, setDeletingTarget] = useState<{ id: string; wasActive?: boolean } | null>(null)
   const [showBatchSettings, setShowBatchSettings] = useState(false)
-  const [hasOpenedBatch, setHasOpenedBatch] = useState(false)
   const [showTargetAndTemplate, setShowTargetAndTemplate] = useState(false)
   const [showStopAllModal, setShowStopAllModal] = useState(false)
   const [expandedCastleId, setExpandedCastleId] = useState<string | null>(null)
+  const [packageFilter, setPackageFilter] = useState<'all' | 'unassigned' | number>('all')
+  const [assignModalSubId, setAssignModalSubId] = useState<number | null>(null)
 
   const { data, isLoading } = useCastles(uid)
-  const updateBot    = useUpdateBotState(uid)  // للـ fallback وتحديث Firebase فقط
-  const botControl   = useBotControl(uid)       // يشغّل/يوقف عبر api_server.py
-  const stopAllBots  = useStopUserBots(uid)     // إيقاف موحد لكافة القلاع بطلب واحد
-  const deleteCastle = useDeleteCastle(uid)
-  const batchUpdate  = useBatchUpdateCastleConfigs(uid)
+  const stopAllBots      = useStopUserBots(uid)     // إيقاف موحد لكافة القلاع بطلب واحد
+  const deleteCastle     = useDeleteCastle(uid)
+  const batchUpdate      = useBatchUpdateCastleConfigs(uid)
+  const updateSubCastles = useUpdateSubscriptionCastles(uid)
 
   const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([])
   const [batchTemplateCastleId, setBatchTemplateCastleId] = useState<string>('')
   const [hasInitializedBatch, setHasInitializedBatch] = useState(false)
 
-  const allCastles = data?.pages.flatMap(p => p.items) ?? []
+  const allCastles = useMemo(
+    () => data?.pages.flatMap(p => p.items) ?? [],
+    [data]
+  )
 
   // Filter castles by search query (using deferredSearch for 60fps responsive typing)
   const filtered = useMemo(() => {
@@ -59,15 +74,71 @@ export function AccountsPage() {
     })
   }, [allCastles, deferredSearch])
 
-  // Partition into pending vs active
+  // Partition into needs-package / legacy reg-queue / active (unfiltered for counts + filtered for view)
+  const isCastleNeedingPackage = useCallback((c: Castle) => {
+    const st = String(c.bot_status?.state || '')
+    const cst = String(c.bot_status?.conn_state || '')
+    if (st === 'rejected' || st === 'error' || cst === 'error' || st === 'sealed' || cst === 'sealed') return false
+    return c.allowed_tasks !== null && (c.packages || []).length === 0
+  }, [])
+
+  const unassignedAllCount = useMemo(
+    () => allCastles.filter(isCastleNeedingPackage).length,
+    [allCastles, isCastleNeedingPackage]
+  )
+
+  useEffect(() => {
+    if (typeof packageFilter === 'number' && !activeWallet.some(w => w.id === packageFilter)) {
+      setPackageFilter('all')
+    }
+  }, [activeWallet, packageFilter])
+
+  const selectedWalletSub = useMemo(
+    () => (typeof packageFilter === 'number' ? activeWallet.find(w => w.id === packageFilter) || null : null),
+    [activeWallet, packageFilter]
+  )
+
+  const castlesBySubId = useMemo(() => {
+    const map = new Map<number, string[]>()
+    for (const c of allCastles) {
+      for (const sid of c.subscription_ids || []) {
+        const list = map.get(sid)
+        if (list) list.push(c.id)
+        else map.set(sid, [c.id])
+      }
+    }
+    return map
+  }, [allCastles])
+
+  const assignModalSub = useMemo(
+    () => (assignModalSubId !== null ? activeWallet.find(w => w.id === assignModalSubId) || null : null),
+    [activeWallet, assignModalSubId]
+  )
+
+  const packageFiltered = useMemo(() => {
+    if (packageFilter === 'all') return filtered
+    if (packageFilter === 'unassigned') return filtered.filter(isCastleNeedingPackage)
+    return filtered.filter(c => (c.subscription_ids || []).includes(packageFilter))
+  }, [filtered, packageFilter, isCastleNeedingPackage])
+
+  const needsPackageCastles = useMemo(
+    () => packageFiltered.filter(isCastleNeedingPackage),
+    [packageFiltered, isCastleNeedingPackage]
+  )
+
   const pendingCastles = useMemo(() =>
-    filtered.filter(c => (!c.is_active || c.bot_status.state === 'pending') && c.bot_status.state !== 'error' && c.bot_status.conn_state !== 'error' && c.bot_status.state !== 'sealed' && c.bot_status.conn_state !== 'sealed'),
-    [filtered]
+    packageFiltered.filter(c => !isCastleNeedingPackage(c) && (!c.is_active || c.bot_status.state === 'pending') && c.bot_status.state !== 'error' && c.bot_status.conn_state !== 'error' && c.bot_status.state !== 'sealed' && c.bot_status.conn_state !== 'sealed'),
+    [packageFiltered, isCastleNeedingPackage]
   )
 
   const activeCastles = useMemo(() =>
     filtered.filter(c => (c.is_active && c.bot_status.state !== 'pending') || c.bot_status.state === 'error' || c.bot_status.conn_state === 'error' || c.bot_status.state === 'sealed' || c.bot_status.conn_state === 'sealed'),
     [filtered]
+  )
+
+  const readyCastles = useMemo(() =>
+    packageFiltered.filter(c => !isCastleNeedingPackage(c) && ((c.is_active && c.bot_status.state !== 'pending') || c.bot_status.state === 'error' || c.bot_status.conn_state === 'error' || c.bot_status.state === 'sealed' || c.bot_status.conn_state === 'sealed')),
+    [packageFiltered, isCastleNeedingPackage]
   )
 
   // فحص هل الحساب يعمل بالفعل (سواء في جولة نشطة أو بانتظار الدورة التالية أو إعادة الاتصال)
@@ -83,8 +154,6 @@ export function AccountsPage() {
 
   const runningCount = runningCastles.length
   const idleCount = idleCastles.length
-  const maxAllowed = user?.subscription?.max_castles_allowed ?? 1
-  const currentCount = user?.subscription?.current_castles_count ?? activeCastles.length
 
   const isSuperAdmin = user?.role === 'admin' || user?.email?.trim().toLowerCase() === 'ibraboths@gmail.com'
   const isPendingApproval = !isSuperAdmin && user?.subscription?.status === 'pending_approval'
@@ -162,26 +231,22 @@ export function AccountsPage() {
       : prefix
   }, [templateCastle])
 
-  const handleToggleBatchSettings = () => {
-    setShowBatchSettings(prev => {
-      const next = !prev
-      if (next && !hasOpenedBatch) {
-        setHasOpenedBatch(true)
-      }
-      return next
-    })
-  }
+  const activeCastlesRef = useRef(activeCastles)
+  activeCastlesRef.current = activeCastles
+
+  const handleToggleBatchSettings = useCallback(() => {
+    setShowBatchSettings(prev => !prev)
+  }, [])
 
   const handleSetAsBatchTemplate = useCallback((castleId: string) => {
     setBatchTemplateCastleId(castleId)
     setShowBatchSettings(true)
-    setHasOpenedBatch(true)
-    const target = activeCastles.find(c => c.id === castleId)
+    const target = activeCastlesRef.current.find(c => c.id === castleId)
     const name = (target?.castle_info?.lord_name && !['لورد الإمبراطورية', 'القلعة الملكية', 'قلعة جديدة', 'غير معروف', 'قلعة'].includes(target.castle_info.lord_name))
       ? target.castle_info.lord_name
       : (target?.email || '').split('@')[0] || t('common.castle', 'قلعة')
     toast.success(t('accounts.templateLoadedToast', { name }))
-  }, [activeCastles, t])
+  }, [t])
 
   const handleApplyAllTemplateSettings = async () => {
     if (!templateCastle) return
@@ -225,6 +290,16 @@ export function AccountsPage() {
     })
     // تبقى الحسابات المستهدفة هي جميع الحسابات النشطة بشكل افتراضي
     setSelectedBatchIds(activeCastles.map(c => c.id))
+  }
+
+  const handleConfirmPackageAssign = async (subId: number, castleIds: string[]) => {
+    try {
+      await updateSubCastles.mutateAsync({ subId, castleIds })
+      toast.success(t('packages.updatedSuccess'))
+      setAssignModalSubId(null)
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || err?.message || t('common.error'))
+    }
   }
 
   return (
@@ -293,10 +368,27 @@ export function AccountsPage() {
                 </>
               )}
             </button>
+
+            {activeCastles.length > 0 && (
+              <button
+                type="button"
+                onClick={handleToggleBatchSettings}
+                aria-expanded={showBatchSettings}
+                title={t('accounts.batchSettings')}
+                aria-label={t('accounts.batchSettings')}
+                className={clsx(
+                  'flex justify-center items-center gap-1.5 px-2.5 sm:px-3 py-2 border rounded-xl font-semibold text-xs sm:text-sm transition-colors active:scale-[0.98] cursor-pointer shrink-0',
+                  showBatchSettings
+                    ? 'bg-primary-500/15 border-primary-500/45 text-primary-700 dark:text-primary-200'
+                    : 'btn-secondary'
+                )}
+              >
+                <SlidersHorizontal size={14} />
+                <span className="hidden sm:inline">{t('accounts.batchSettings')}</span>
+              </button>
+            )}
           </div>
         </div>
-
-
 
         {/* Banner if banned or expired */}
         {isBanned && (
@@ -329,44 +421,153 @@ export function AccountsPage() {
           </div>
         )}
 
-        {/* Batch Settings Accordion Header */}
-        {activeCastles.length > 0 && (
-          <div className="bg-primary-950/20 border border-primary-500/20 rounded-2xl w-full overflow-hidden batch-settings-card glass-card">
-            {/* Clickable Header Bar: clicking anywhere on this header bar toggles the batch settings open/closed */}
-            <div
-              onClick={handleToggleBatchSettings}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleToggleBatchSettings() } }}
-              className={clsx(
-                'flex justify-between items-center px-3.5 sm:px-5 py-2 sm:py-2.5 w-full cursor-pointer select-none batch-settings-header',
-                showBatchSettings
-                  ? 'bg-primary-900/30 border-b border-white/10'
-                  : 'active:bg-primary-900/40'
+        {/* Unified Package Filter Command Bar + Search Hub */}
+        <div className="space-y-2.5 p-2.5 sm:p-3.5 glass-card">
+          {activeWallet.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPackageFilter('all')}
+                className={clsx(
+                  'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 border rounded-xl font-semibold text-xs whitespace-nowrap transition-colors cursor-pointer',
+                  packageFilter === 'all'
+                    ? 'bg-primary-500/15 border-primary-500/45 text-primary-700 dark:text-primary-200'
+                    : 'bg-gray-50/90 hover:bg-gray-100 dark:bg-white/[0.035] dark:hover:bg-white/[0.07] border-gray-200/80 dark:border-white/10 text-gray-700 dark:text-gray-300'
+                )}
+              >
+                <span>{t('packages.allTab')}</span>
+                <span className="opacity-80 font-mono text-[11px] tabular-nums">{allCastles.length}</span>
+              </button>
+
+              {unassignedAllCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPackageFilter('unassigned')}
+                  className={clsx(
+                    'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 border rounded-xl font-semibold text-xs whitespace-nowrap transition-colors cursor-pointer',
+                    packageFilter === 'unassigned'
+                      ? 'bg-amber-500/15 border-amber-500/45 text-amber-800 dark:text-amber-200'
+                      : 'bg-amber-500/[0.06] hover:bg-amber-500/12 border-amber-500/25 text-amber-700 dark:text-amber-300'
+                  )}
+                >
+                  <span className="bg-amber-500 rounded-full w-1.5 h-1.5 shrink-0" />
+                  <span>{t('packages.unassignedTab')}</span>
+                  <span className="font-mono text-[11px] tabular-nums">{unassignedAllCount}</span>
+                </button>
               )}
-            >
+
+              {activeWallet.map(sub => {
+                const isSelected = packageFilter === sub.id
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setPackageFilter(isSelected ? 'all' : sub.id)}
+                    className={clsx(
+                      'inline-flex items-center gap-1.5 sm:gap-2 max-w-full px-2.5 sm:px-3 py-1.5 border rounded-xl font-semibold text-xs whitespace-nowrap transition-colors cursor-pointer',
+                      isSelected
+                        ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-gray-50/90 hover:bg-gray-100 dark:bg-white/[0.035] dark:hover:bg-white/[0.07] border-gray-200/80 dark:border-white/10 text-gray-800 dark:text-gray-200'
+                    )}
+                  >
+                    <span
+                      className="rounded-full w-2 h-2 shrink-0"
+                      style={{ backgroundColor: sub.package_color || '#10b981' }}
+                    />
+                    <span className="max-w-[150px] sm:max-w-none truncate">{getLocalizedPkgName(sub, i18n.language)}</span>
+                    <span className="opacity-80 ps-1.5 border-gray-200 dark:border-white/10 border-s font-mono text-[11px] tabular-nums shrink-0">
+                      {sub.used_castles}/{sub.max_castles}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {selectedWalletSub && (
+            <div className="flex flex-wrap justify-between items-center gap-2 bg-gray-50/80 dark:bg-white/[0.025] px-2.5 sm:px-3 py-1.5 border border-gray-200/75 dark:border-white/[0.08] rounded-xl text-xs">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div className="bg-gray-200 dark:bg-white/10 rounded-full w-14 sm:w-24 h-1.5 overflow-hidden shrink-0">
+                  <div
+                    className="rounded-full h-full transition-all"
+                    style={{
+                      width: `${Math.min(100, selectedWalletSub.max_castles > 0 ? Math.round((selectedWalletSub.used_castles / selectedWalletSub.max_castles) * 100) : 0)}%`,
+                      backgroundColor: selectedWalletSub.package_color || '#10b981',
+                    }}
+                  />
+                </div>
+                <span className="font-mono font-medium text-[11px] text-gray-700 dark:text-gray-200 tabular-nums whitespace-nowrap">
+                  {t('packages.slotsRatio', { used: selectedWalletSub.used_castles, max: selectedWalletSub.max_castles })}
+                </span>
+                <span className="opacity-40 text-gray-400">•</span>
+                <span
+                  className={clsx(
+                    'font-semibold text-[11px] tabular-nums whitespace-nowrap',
+                    selectedWalletSub.days_remaining <= 5
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-gray-500 dark:text-gray-400'
+                  )}
+                >
+                  {t('packages.remainingDaysShort', { days: selectedWalletSub.days_remaining })}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAssignModalSubId(selectedWalletSub.id)}
+                className="inline-flex items-center gap-1.5 bg-emerald-500/12 hover:bg-emerald-500/20 px-2.5 py-1 border border-emerald-500/30 rounded-lg font-bold text-[11px] text-emerald-700 dark:text-emerald-300 whitespace-nowrap transition-colors cursor-pointer shrink-0"
+              >
+                <Package size={12} />
+                <span>{t('packages.distributeCastles')}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Compact Inline Search */}
+          <div className={clsx('relative flex items-center', activeWallet.length > 0 && 'pt-2 border-t border-gray-200/70 dark:border-white/[0.07]')}>
+            <Search size={16} className="top-1/2 z-10 absolute text-gray-400 -translate-y-1/2 pointer-events-none start-3.5" />
+            <input
+              id="castle-search"
+              type="text"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              placeholder={t('accounts.searchPlaceholder')}
+              className="!ps-10 w-full text-sm sm:text-base input-field"
+              style={{ paddingInlineStart: '2.6rem' }}
+            />
+            {search && (
+              <button
+                onClick={() => setSearch('')}
+                className="top-1/2 absolute bg-white/10 px-2 py-1 rounded-md text-gray-400 text-xs -translate-y-1/2 cursor-pointer end-3"
+                title={t('accounts.clearSearch')}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Collapsible Batch Settings Panel (Toggled from Header — Unmounted when closed) */}
+        {showBatchSettings && activeCastles.length > 0 && (
+          <div className="bg-primary-950/20 border border-primary-500/20 rounded-2xl w-full overflow-hidden batch-settings-card glass-card">
+            <div className="flex justify-between items-center bg-primary-900/30 px-3.5 sm:px-5 py-2 sm:py-2.5 border-white/10 border-b">
               <div className="flex items-center gap-2.5 sm:gap-3">
                 <div className="flex justify-center items-center bg-primary-500/20 border border-primary-500/30 rounded-lg w-7 sm:w-8 h-7 sm:h-8 text-primary-400 batch-icon-pod shrink-0">
                   <SlidersHorizontal size={15} />
                 </div>
-                <div className="text-start">
-                  <span className="font-bold text-white text-xs sm:text-sm batch-title">{t('accounts.batchSettings')}</span>
-                </div>
+                <span className="font-bold text-white text-xs sm:text-sm batch-title">{t('accounts.batchSettings')}</span>
               </div>
-
-              <div className="flex items-center gap-1.5 sm:gap-2 bg-primary-500/15 px-2.5 sm:px-3 py-1 sm:py-1.5 border border-primary-500/30 rounded-lg font-semibold text-primary-400 text-xs batch-toggle-pill shrink-0">
-                <span className="hidden sm:inline">{showBatchSettings ? t('accounts.closeSettings') : t('accounts.openTaskList')}</span>
-                <span className="font-bold text-xs">{showBatchSettings ? '▲' : '▼'}</span>
-              </div>
+              <button
+                type="button"
+                onClick={handleToggleBatchSettings}
+                className="flex items-center gap-1.5 bg-primary-500/15 hover:bg-primary-500/25 px-2.5 sm:px-3 py-1 sm:py-1.5 border border-primary-500/30 rounded-lg font-semibold text-primary-400 text-xs cursor-pointer batch-toggle-pill shrink-0"
+              >
+                <span>{t('accounts.closeSettings')}</span>
+                <span className="font-bold text-xs">▲</span>
+              </button>
             </div>
 
-            {hasOpenedBatch && (
-              <div
-                className={clsx(
-                  'space-y-3 sm:space-y-4 bg-slate-50/70 dark:bg-black/20 p-3 sm:p-5 w-full batch-settings-body',
-                  showBatchSettings ? 'block' : 'hidden'
-                )}
-              >
+            <div className="space-y-3 sm:space-y-4 bg-slate-50/70 dark:bg-black/20 p-3 sm:p-5 w-full batch-settings-body">
                 {/* Collapsible Dropdown: Target Accounts & Template Copy (مكون منسدل يغلق ويكون مغلق افتراضياً) */}
                 <div
                   className={clsx(
@@ -532,34 +733,8 @@ export function AccountsPage() {
                   </div>
                 )}
               </div>
-            )}
           </div>
         )}
-
-        {/* Search input (matching reference UI Image 4 & 5) */}
-        <div className="p-2.5 sm:p-3 glass-card">
-          <div className="relative flex items-center">
-            <Search size={16} className="top-1/2 z-10 absolute text-gray-400 -translate-y-1/2 pointer-events-none start-3.5" />
-            <input
-              id="castle-search"
-              type="text"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder={t('accounts.searchPlaceholder')}
-              className="!ps-10 w-full text-sm sm:text-base input-field"
-              style={{ paddingInlineStart: '2.6rem' }}
-            />
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                className="top-1/2 absolute bg-white/10 px-2 py-1 rounded-md text-gray-400 text-xs -translate-y-1/2 cursor-pointer end-3"
-                title={t('accounts.clearSearch')}
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        </div>
 
         {/* Castles list */}
         {isLoading && allCastles.length === 0 ? (
@@ -579,9 +754,36 @@ export function AccountsPage() {
               <span>{t('accounts.addFirstCastle')}</span>
             </button>
           </div>
-        ) : (
+        ) : packageFilter === 'all' ? (
           <div className="space-y-6">
-            {/* ─── Section 1: Registration Queue (طابور التسجيل) ─── */}
+            {/* ─── Section 1: Castles Needing a Package (تحتاج باقة للتشغيل) ─── */}
+            {needsPackageCastles.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 font-semibold text-amber-500 dark:text-amber-400 text-sm">
+                  <Package size={16} />
+                  <span>{t('packages.needsPackageSection')} ({needsPackageCastles.length})</span>
+                </div>
+                <div className="space-y-3">
+                  {needsPackageCastles.map((castle, idx) => (
+                    <CastleCard
+                      key={castle.id}
+                      castle={castle}
+                      userId={uid}
+                      index={idx}
+                      isPending
+                      hasActiveWallet={hasActiveWallet}
+                      isExpanded={expandedCastleId === castle.id}
+                      onToggleExpand={handleToggleExpand}
+                      onDelete={handleDelete}
+                      onEdit={setEditingCastle}
+                      isStopAllPending={stopAllBots.isPending}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* ─── Section 2: Legacy Registration Queue (طابور التسجيل) ─── */}
             {pendingCastles.length > 0 && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-yellow-500 text-sm">
@@ -596,6 +798,7 @@ export function AccountsPage() {
                       userId={uid}
                       index={idx}
                       isPending
+                      hasActiveWallet={hasActiveWallet}
                       isExpanded={expandedCastleId === castle.id}
                       onToggleExpand={handleToggleExpand}
                       onDelete={handleDelete}
@@ -607,20 +810,21 @@ export function AccountsPage() {
               </div>
             )}
 
-            {/* ─── Section 2: Active Castles (نشط) ─── */}
-            {activeCastles.length > 0 && (
+            {/* ─── Section 3: Ready / Active Castles (نشط) ─── */}
+            {readyCastles.length > 0 && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 font-semibold text-emerald-500 text-sm">
                   <span className="bg-emerald-500 rounded-full w-2.5 h-2.5" />
-                  <span>{t('accounts.active')} ({activeCastles.length})</span>
+                  <span>{t('accounts.active')} ({readyCastles.length})</span>
                 </div>
                 <div className="space-y-3">
-                  {activeCastles.map((castle, idx) => (
+                  {readyCastles.map((castle, idx) => (
                     <CastleCard
                       key={castle.id}
                       castle={castle}
                       userId={uid}
                       index={idx}
+                      hasActiveWallet={hasActiveWallet}
                       isExpanded={expandedCastleId === castle.id}
                       onToggleExpand={handleToggleExpand}
                       onDelete={handleDelete}
@@ -639,42 +843,120 @@ export function AccountsPage() {
               </div>
             )}
           </div>
+        ) : packageFiltered.length > 0 ? (
+          <div className="space-y-3">
+            {packageFiltered.map((castle, idx) => {
+              const st = castle.bot_status.state
+              const cst = castle.bot_status.conn_state
+              const isErrOrSealed = st === 'error' || cst === 'error' || st === 'sealed' || cst === 'sealed'
+              const cardIsPending = isCastleNeedingPackage(castle) || ((!castle.is_active || st === 'pending') && !isErrOrSealed)
+              return (
+                <CastleCard
+                  key={castle.id}
+                  castle={castle}
+                  userId={uid}
+                  index={idx}
+                  isPending={cardIsPending}
+                  hasActiveWallet={hasActiveWallet}
+                  isExpanded={expandedCastleId === castle.id}
+                  onToggleExpand={handleToggleExpand}
+                  onDelete={handleDelete}
+                  onEdit={setEditingCastle}
+                  onSetBatchTemplate={!cardIsPending ? handleSetAsBatchTemplate : undefined}
+                  isStopAllPending={stopAllBots.isPending}
+                />
+              )
+            })}
+          </div>
+        ) : search ? (
+          <div className="py-12 text-gray-500 text-center">
+            {t('accounts.noMatchingAccounts', { query: search })}
+          </div>
+        ) : (
+          <div className="space-y-3 p-6 sm:p-8 text-center glass-card">
+            <div className="flex justify-center">
+              <span className="flex justify-center items-center bg-emerald-500/12 border border-emerald-500/25 rounded-xl w-11 h-11 text-emerald-600 dark:text-emerald-400">
+                <Package size={20} />
+              </span>
+            </div>
+            <p className="font-semibold text-gray-800 dark:text-gray-200 text-sm">
+              {selectedWalletSub ? t('packages.emptyInPackage') : t('packages.emptyUnassigned')}
+            </p>
+            {selectedWalletSub ? (
+              <button
+                type="button"
+                onClick={() => setAssignModalSubId(selectedWalletSub.id)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-bold text-xs sm:text-sm cursor-pointer btn-primary"
+              >
+                <Plus size={15} />
+                <span>{t('packages.manageThisPackage')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPackageFilter('all')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl font-semibold text-xs sm:text-sm cursor-pointer btn-secondary"
+              >
+                <span>{t('packages.allTab')}</span>
+              </button>
+            )}
+          </div>
         )}
 
       </div>
 
       {/* Add Castle Modal */}
-      <AddCastleModal
-        isOpen={addModalOpen}
-        onClose={() => setAddModalOpen(false)}
-        userId={uid}
-      />
+      {addModalOpen && (
+        <AddCastleModal
+          isOpen={addModalOpen}
+          onClose={() => setAddModalOpen(false)}
+          userId={uid}
+        />
+      )}
 
       {/* Edit Castle Credentials Modal */}
-      <EditCastleModal
-        isOpen={!!editingCastle}
-        castle={editingCastle}
-        onClose={() => setEditingCastle(null)}
-        userId={uid}
-      />
+      {editingCastle && (
+        <EditCastleModal
+          isOpen={true}
+          castle={editingCastle}
+          onClose={() => setEditingCastle(null)}
+          userId={uid}
+        />
+      )}
 
       {/* Confirm Stop All Modal */}
-      <ConfirmStopModal
-        isOpen={showStopAllModal}
-        onClose={() => !stopAllBots.isPending && setShowStopAllModal(false)}
-        onConfirm={handleConfirmStopAll}
-        isAll={true}
-        count={runningCount}
-        isPending={stopAllBots.isPending}
-      />
+      {showStopAllModal && (
+        <ConfirmStopModal
+          isOpen={showStopAllModal}
+          onClose={() => !stopAllBots.isPending && setShowStopAllModal(false)}
+          onConfirm={handleConfirmStopAll}
+          isAll={true}
+          count={runningCount}
+          isPending={stopAllBots.isPending}
+        />
+      )}
 
       {/* Confirm Delete Castle Modal */}
-      <ConfirmDeleteCastleModal
-        isOpen={!!deletingTarget}
-        onClose={() => setDeletingTarget(null)}
-        onConfirm={handleConfirmDelete}
-        isPending={deleteCastle.isPending}
-      />
+      {deletingTarget && (
+        <ConfirmDeleteCastleModal
+          isOpen={true}
+          onClose={() => setDeletingTarget(null)}
+          onConfirm={handleConfirmDelete}
+          isPending={deleteCastle.isPending}
+        />
+      )}
+
+      {/* Package Castles Assignment Modal (Direct on Accounts page) */}
+      {assignModalSub && (
+        <PackageCastlesModal
+          sub={assignModalSub}
+          allCastles={allCastles}
+          initialCastleIds={castlesBySubId.get(assignModalSub.id) || []}
+          saving={updateSubCastles.isPending}
+          onClose={() => setAssignModalSubId(null)}
+          onConfirm={(ids) => handleConfirmPackageAssign(assignModalSub.id, ids)}
+        />
+      )}
     </Layout>
   )
 }

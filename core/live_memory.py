@@ -134,6 +134,7 @@ ALLOWED_CONTROLLERS: FrozenSet[str] = frozenset({
     "playerKingdomLevelCtrl",
     "nebulaTowerCtrl",
     "heroBiographyCtrl",
+    "mailCtrl",
 
     # --- Aliases & Internal State Keys (10) ---
     "lord",
@@ -200,6 +201,135 @@ class BUILD_OPERATE_TYPE:
     DEMOLISH = 1
     UPGRADE = 2
     CANCEL = 11
+
+
+# Official mailType -> mailSetType mapping (gMailSetTypeFunc.lua:710-923 & mailDef.lua:11-60)
+_MAIL_TYPE_TO_SET_TYPE: Dict[int, int] = {
+    1: 18,    # BATTLE_REPORT -> NEW_BATTLE
+    2: 17,    # SYSTEM_NOTICE -> NEW_SYS
+    3: 17,    # ACTIVITY_NOTICE -> NEW_SYS
+    4: 8,     # RESOURCE_GATHER_REPORT -> RESOURCE_GATHER_REPORT
+    5: 1,     # CHAT -> CHAT
+    6: 18,    # EXPLORE -> NEW_BATTLE
+    7: 17,    # GUIDE -> NEW_SYS
+    8: 19,    # ALLIANCE_GROUP_MAIL -> INFO_MAIL
+    9: 2,     # RESOURCE_HELP_REPORT -> ALLIANCE
+    10: 2,    # ALLIANCE_INVITATION -> ALLIANCE
+    11: 2,    # QUIT_ALLIANCE -> ALLIANCE
+    12: 2,    # ALLIANCE_APPLICATION -> ALLIANCE
+    13: 7,    # MONSTER_REPORT -> MONSTER_REPORT
+    14: 2,    # INVITE_MOVE_CITY -> ALLIANCE
+    15: 17,   # GIVE_ITEM -> NEW_SYS
+    16: 9,    # ROMAN_SOUL_REPORT -> ROMAN_SOUL_REPORT
+    17: 2,    # ALLIANCE -> ALLIANCE
+    18: 17,   # ACTIVITY -> NEW_SYS
+    19: 10,   # PYRAMID_BATTLE_REPORT -> PYRAMID_BATTLE_REPORT
+    20: 11,   # SCOUT_REPORT -> SCOUT_REPORT
+    21: 12,   # RUINS_BATTLE_REPORT -> RUINS_BATTLE_REPORT
+    22: 13,   # DEVILVALLEY_BATTLE_REPORT -> DEVILVALLEY_BATTLE_REPORT
+    23: 14,   # BOSS_REPORT -> BOSS_REPORT
+    24: 17,   # ALLIANCE_REWARD -> NEW_SYS
+    25: 17,   # COMMUNITY_CENTER -> NEW_SYS
+    101: 20,  # OFFICIAL_GUIDE -> OFFICIAL
+    102: 20,  # OFFICIAL_ACTIVITY_NOTICE -> OFFICIAL
+    103: 20,  # OFFICIAL_ACTIVITY -> OFFICIAL
+    104: 20,  # OFFICIAL_COMMUNITY_CENTER -> OFFICIAL
+    105: 20,  # OFFICIAL_SYSTEM_NOTICE -> OFFICIAL
+}
+
+# Shielded legacy mail contentTypes ignored by mailMgr:addMail (gMailSetTypeFunc.lua:945-991)
+_SHIELDED_MAIL_CONTENT_TYPES: FrozenSet[int] = frozenset({
+    69, 97, 98, 100, 101, 112, 145, 178, 179, 182, 184, 185, 189,
+    228, 229, 231, 232, 233, 234, 235, 236, 237, 280, 298, 299,
+    309, 310, 371, 400, 406, 444, 445, 446, 454, 478, 498, 499,
+    500, 501, 502, 503, 505, 506,
+})
+
+_MAX_CACHED_MAILS_PER_SET = 120
+
+
+def _resolve_mail_set_type(mail_obj: Mapping[str, Any], explicit_set_type: Any = None) -> int:
+    """Resolves official gMailSetType matching mail.lua:18 and RSP.getMoreMailsRsp."""
+    for candidate in (explicit_set_type, mail_obj.get("mailSetType"), mail_obj.get("setType")):
+        if candidate not in (None, "", 0, "0"):
+            try:
+                return int(candidate)
+            except (ValueError, TypeError):
+                pass
+    try:
+        if int(mail_obj.get("isLock", 0) or 0) == 1:
+            return 16  # gMailSetType.COLLECT
+    except (ValueError, TypeError):
+        pass
+    try:
+        mtype = int(mail_obj.get("mailType", 0) or 0)
+        return _MAIL_TYPE_TO_SET_TYPE.get(mtype, 0)
+    except (ValueError, TypeError):
+        return 0
+
+
+def _normalize_mail_entry(mail_obj: Any, explicit_set_type: Any = None) -> Optional[Dict[str, Any]]:
+    """
+    Normalizes a raw server mail dict into a compact RAM-safe entry matching mail.lua
+    and mailMgr:addMail() (skips shielded contentTypes, strips heavy battle data/brief blobs).
+    """
+    if not isinstance(mail_obj, Mapping):
+        return None
+    raw_mid = mail_obj.get("mid")
+    if raw_mid in (None, "", 0, "0"):
+        return None
+
+    inner_data = mail_obj.get("data")
+    if isinstance(inner_data, Mapping):
+        raw_ct = inner_data.get("contentType")
+        if raw_ct not in (None, ""):
+            try:
+                if int(raw_ct) in _SHIELDED_MAIL_CONTENT_TYPES:
+                    return None
+            except (ValueError, TypeError):
+                pass
+
+    set_type = _resolve_mail_set_type(mail_obj, explicit_set_type=explicit_set_type)
+    raw_extra = mail_obj.get("extra")
+    if isinstance(raw_extra, list) and len(raw_extra) > 0:
+        extra_clean: Any = copy.deepcopy(raw_extra)
+    elif isinstance(raw_extra, Mapping) and len(raw_extra) > 0:
+        extra_clean = copy.deepcopy(dict(raw_extra))
+    else:
+        extra_clean = []
+
+    def _as_flag(v: Any) -> int:
+        if isinstance(v, bool):
+            return 1 if v else 0
+        try:
+            return 1 if int(v or 0) == 1 else 0
+        except (ValueError, TypeError):
+            return 0
+
+    try:
+        mtype = int(mail_obj.get("mailType", 0) or 0)
+    except (ValueError, TypeError):
+        mtype = 0
+    try:
+        btype = int(mail_obj.get("battleMailType", 0) or 0)
+    except (ValueError, TypeError):
+        btype = 0
+    try:
+        ts = int(mail_obj.get("time", 0) or 0)
+    except (ValueError, TypeError):
+        ts = 0
+
+    return {
+        "mid": raw_mid,
+        "mailType": mtype,
+        "mailSetType": set_type,
+        "isView": _as_flag(mail_obj.get("isView", 0)),
+        "isGetExtra": _as_flag(mail_obj.get("isGetExtra", 0)),
+        "isLock": _as_flag(mail_obj.get("isLock", 0)),
+        "extra": extra_clean,
+        "battleMailType": btype,
+        "time": ts,
+    }
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -894,9 +1024,17 @@ class LiveMemoryEngine:
         "1007": ("_handle_notify_arena", ("playerArenaCtrl",), True),
         "ARENA": ("_handle_notify_arena", ("playerArenaCtrl",), True),
         "NOTIFY_ARENA": ("_handle_notify_arena", ("playerArenaCtrl",), True),
+        "5": ("_handle_notify_mail", ("mailCtrl",), True),
+        "MAIL": ("_handle_notify_mail", ("mailCtrl",), True),
+        "NOTIFY_MAIL": ("_handle_notify_mail", ("mailCtrl",), True),
+        "NOTIFY_MAIL_UPDATE": ("_handle_notify_mail", ("mailCtrl",), True),
     }
 
-    def ingest_packet_with_report(self, packet: Any) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    def ingest_packet_with_report(
+        self,
+        packet: Any,
+        req_context: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Ingests an incoming server packet and returns (init_data, report) where `report`
         describes notification arrival, merge outcome (merged/unhandled/failed/skipped),
@@ -999,6 +1137,24 @@ class LiveMemoryEngine:
                         controller_status = "merged"
                 except Exception as exc:
                     errors.append(f"cmd_1010_handling: {exc}")
+
+            if cmd in ("1015", "onemt_1015"):
+                try:
+                    if self._handle_cmd_1015(subcmd, packet, req_context=req_context):
+                        if "mailCtrl" not in merged_controllers:
+                            merged_controllers.append("mailCtrl")
+                        controller_status = "merged"
+                except Exception as exc:
+                    errors.append(f"cmd_1015_handling: {exc}")
+
+            if not is_err_packet and cmd in ("2056", "onemt_2056"):
+                try:
+                    if self._handle_cmd_2056(subcmd, packet):
+                        if "playerArenaCtrl" not in merged_controllers:
+                            merged_controllers.append("playerArenaCtrl")
+                        controller_status = "merged"
+                except Exception as exc:
+                    errors.append(f"cmd_2056_handling: {exc}")
 
             if not is_err_packet and cmd in ("1006", "onemt_1006") and subcmd == "1000":
                 try:
@@ -1374,6 +1530,272 @@ class LiveMemoryEngine:
                     updated = True
 
         return updated
+
+    def _ensure_mail_ctrl(self) -> Dict[str, Any]:
+        """Returns the normalized mailCtrl container inside init_data."""
+        mc = self.init_data.get("mailCtrl")
+        if not isinstance(mc, dict):
+            mc = {"initialized": False, "numInfo": {}, "mails": {}}
+            self.init_data["mailCtrl"] = mc
+        mc.setdefault("initialized", False)
+        if not isinstance(mc.get("numInfo"), dict):
+            mc["numInfo"] = {}
+        if not isinstance(mc.get("mails"), dict):
+            mc["mails"] = {}
+        return mc
+
+    @staticmethod
+    def _trim_mail_cache(mails_map: Dict[str, Dict[str, Any]], set_type: int) -> None:
+        """
+        Caps cached mail entries per setType to protect server RAM on multi-day sessions.
+        Never evicts mails with unclaimed rewards; trims only oldest claimed/no-extra mails.
+        """
+        if set_type <= 0:
+            return
+        same_set = [
+            (k, v) for k, v in mails_map.items()
+            if isinstance(v, dict) and int(v.get("mailSetType", 0) or 0) == set_type
+        ]
+        overflow = len(same_set) - _MAX_CACHED_MAILS_PER_SET
+        if overflow <= 0:
+            return
+        # Evict only entries without unclaimed extra, oldest first
+        evictable = [
+            (int(v.get("time", 0) or 0), k)
+            for k, v in same_set
+            if not (bool(v.get("extra")) and int(v.get("isGetExtra", 0) or 0) != 1)
+        ]
+        evictable.sort()
+        for _, k in evictable[:overflow]:
+            mails_map.pop(k, None)
+
+    @staticmethod
+    def _mark_mail_sets_claimed(mc: Dict[str, Any], target_sets: Iterable[int]) -> bool:
+        """Marks cached mails in target_sets as viewed & claimed and zeroes section newNum."""
+        target_set_ids = {int(st) for st in target_sets if str(st).lstrip("-").isdigit() and int(st) > 0}
+        if not target_set_ids:
+            return False
+        updated = False
+        mails_map = mc.get("mails", {})
+        if isinstance(mails_map, dict):
+            for entry in mails_map.values():
+                if not isinstance(entry, dict):
+                    continue
+                if int(entry.get("mailSetType", 0) or 0) in target_set_ids:
+                    if entry.get("isView") != 1 or entry.get("isGetExtra") != 1:
+                        entry["isView"] = 1
+                        entry["isGetExtra"] = 1
+                        updated = True
+        num_info = mc.get("numInfo", {})
+        if isinstance(num_info, dict):
+            for st in target_set_ids:
+                st_info = num_info.get(str(st))
+                if isinstance(st_info, dict):
+                    for k_info in st_info.values():
+                        if isinstance(k_info, dict) and int(k_info.get("newNum", 0) or 0) != 0:
+                            k_info["newNum"] = 0
+                            updated = True
+        return updated
+
+    def _handle_cmd_2056(self, sub_s: str, packet: Dict[str, Any]) -> bool:
+        """
+        Handles Arena Module responses (CMD 2056) matching arenaCtrl.lua:268-350:
+          - subcmd 4 (REQ_ARENA_SET_DEFEND / setMyArmyRsp): updates heroInfo, armyInfo,
+            armsInfo, divineBeastInfo, and fightCapacity.
+          - subcmd 5 (REQ_ARENA_GET_REWARD / gainRewardRsp): updates pending rewards list.
+          - subcmd 6 (REQ_ARENA_ARENA_CHALLENGE / fightRsp): updates remainTimes and myRank.
+        """
+        raw_err = packet.get("err")
+        if raw_err is None and isinstance(packet.get("data"), dict):
+            raw_err = packet["data"].get("err")
+        if raw_err is not None and str(raw_err).strip() not in ("", "0", "Err_None"):
+            return False
+
+        data_obj = packet.get("data") if isinstance(packet.get("data"), dict) else {}
+        rsp = data_obj.get("rspdata") if isinstance(data_obj.get("rspdata"), dict) else packet.get("rspdata")
+        if not isinstance(rsp, dict):
+            return False
+
+        raw_type = data_obj.get("arenaType")
+        if raw_type is None:
+            raw_type = rsp.get("arenaType")
+        if raw_type is None:
+            raw_type = packet.get("arenaType")
+        arena_key = "globalArena" if str(raw_type) in ("2", "globalArena") else "localArena"
+
+        arena_ctrl = self.init_data.setdefault("playerArenaCtrl", {})
+        if not isinstance(arena_ctrl, dict):
+            return False
+        slot = arena_ctrl.setdefault(arena_key, {})
+        if not isinstance(slot, dict):
+            return False
+
+        updated = False
+        if sub_s == "4":
+            for fk in ("heroInfo", "armyInfo", "armsInfo", "divineBeastInfo", "fightCapacity"):
+                if fk in rsp:
+                    slot[fk] = copy.deepcopy(rsp[fk])
+                    updated = True
+        elif sub_s == "5":
+            if "rewards" in rsp:
+                slot["rewards"] = copy.deepcopy(rsp["rewards"]) if isinstance(rsp["rewards"], list) else []
+            else:
+                slot["rewards"] = []
+            updated = True
+        elif sub_s == "6":
+            if "remainTimes" in rsp and rsp["remainTimes"] is not None:
+                slot["remainTimes"] = rsp["remainTimes"]
+                updated = True
+            if "rank" in rsp and rsp["rank"] is not None:
+                slot["myRank"] = rsp["rank"]
+                updated = True
+
+        return updated
+
+    def _handle_cmd_1015(
+        self,
+        sub_s: str,
+        packet: Dict[str, Any],
+        req_context: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """
+        Handles Mail Module responses (CMD 1015) matching mailCtrl.lua & mailMgr.lua:
+          - subcmd 1  (REQ_INIT_MAILDATA): initializes mailCtrl.numInfo and report cover mails.
+          - subcmd 19 (REQ_GET_MORE_LIST): merges loaded section mails with explicit setType.
+          - subcmd 25 (REQ_VIEW_MAIL_AND_GET_EXTRA): marks section viewed/claimed on err=0 or 11021/11023.
+          - subcmd 27 (REQ_VIEW_MAIL_SET_LIST): marks report setTypes viewed/claimed on err=0 or 11021/11023.
+          - subcmd 17 (REQ_GET_EXTRA_OF_MAIL): marks single mail claimed on err=0 or 11018.
+          - subcmd 4/9/26 (REQ_REMOVE_MAIL*): removes deleted mails or updates numInfo.
+        """
+        raw_err = packet.get("err")
+        if raw_err is None and isinstance(packet.get("data"), dict):
+            raw_err = packet["data"].get("err")
+        err_s = str(raw_err).strip() if raw_err is not None else "0"
+        is_ok = err_s in ("", "0", "Err_None")
+
+        data_obj = packet.get("data") if isinstance(packet.get("data"), dict) else {}
+        ctx = req_context if isinstance(req_context, dict) else {}
+
+        # 1. REQ_INIT_MAILDATA (1015/1)
+        if sub_s == "1":
+            if not is_ok:
+                return False
+            mc = self._ensure_mail_ctrl()
+            num_info_raw = data_obj.get("numInfo")
+            parsed_num_info: Dict[str, Any] = {}
+            if isinstance(num_info_raw, list):
+                for entry in num_info_raw:
+                    if not isinstance(entry, dict):
+                        continue
+                    st = entry.get("setType")
+                    if st is not None:
+                        inner = entry.get("numInfo")
+                        parsed_num_info[str(st)] = copy.deepcopy(inner) if isinstance(inner, dict) else {}
+            elif isinstance(num_info_raw, dict):
+                for st, entry in num_info_raw.items():
+                    if isinstance(entry, dict):
+                        inner = entry.get("numInfo") if "numInfo" in entry else entry
+                        parsed_num_info[str(st)] = copy.deepcopy(inner) if isinstance(inner, dict) else {}
+
+            mc["numInfo"] = parsed_num_info
+            mc["initialized"] = True
+
+            mails_map = mc["mails"]
+            raw_list = data_obj.get("list")
+            if isinstance(raw_list, list):
+                for raw_mail in raw_list:
+                    norm = _normalize_mail_entry(raw_mail)
+                    if norm is not None:
+                        mails_map[str(norm["mid"])] = norm
+            return True
+
+        # 2. REQ_GET_MORE_LIST (1015/19)
+        if sub_s == "19":
+            if not is_ok:
+                return False
+            mc = self._ensure_mail_ctrl()
+            exp_st = data_obj.get("setType")
+            if exp_st in (None, "", 0, "0"):
+                exp_st = ctx.get("setType")
+            mails_map = mc["mails"]
+            raw_list = data_obj.get("list")
+            touched_sets: Set[int] = set()
+            if isinstance(raw_list, list):
+                for raw_mail in raw_list:
+                    norm = _normalize_mail_entry(raw_mail, explicit_set_type=exp_st)
+                    if norm is not None:
+                        mails_map[str(norm["mid"])] = norm
+                        if norm["mailSetType"] > 0:
+                            touched_sets.add(norm["mailSetType"])
+            if exp_st not in (None, "", 0, "0") and isinstance(data_obj.get("numInfo"), dict):
+                mc["numInfo"][str(exp_st)] = copy.deepcopy(data_obj["numInfo"])
+            for st in touched_sets:
+                self._trim_mail_cache(mails_map, st)
+            return True
+
+        # 3. REQ_VIEW_MAIL_AND_GET_EXTRA (1015/25)
+        if sub_s == "25":
+            # Also reconcile on 11021 (Err_HAS_NOT_EXTRA_CAN_GET) / 11023 (Err_HAS_NOT_MAIL_CAN_VIEW)
+            if not is_ok and err_s not in ("11021", "11023"):
+                return False
+            mc = self._ensure_mail_ctrl()
+            target_st = data_obj.get("setType")
+            if target_st in (None, "", 0, "0"):
+                target_st = ctx.get("setType")
+            if target_st not in (None, "", 0, "0"):
+                try:
+                    return self._mark_mail_sets_claimed(mc, [int(target_st)])
+                except (ValueError, TypeError):
+                    return False
+            return False
+
+        # 4. REQ_VIEW_MAIL_SET_LIST (1015/27)
+        if sub_s == "27":
+            if not is_ok and err_s not in ("11021", "11023"):
+                return False
+            mc = self._ensure_mail_ctrl()
+            target_sets = data_obj.get("setTypes")
+            if not isinstance(target_sets, list) or not target_sets:
+                target_sets = ctx.get("setTypes")
+            if isinstance(target_sets, list) and target_sets:
+                return self._mark_mail_sets_claimed(mc, target_sets)
+            return False
+
+        # 5. REQ_GET_EXTRA_OF_MAIL (1015/17)
+        if sub_s == "17":
+            if not is_ok and err_s not in ("11017", "11018"):
+                return False
+            mc = self._ensure_mail_ctrl()
+            mid = data_obj.get("mid") or ctx.get("mid")
+            if mid not in (None, "", 0, "0"):
+                entry = mc["mails"].get(str(mid))
+                if isinstance(entry, dict):
+                    entry["isGetExtra"] = 1
+                    return True
+            return False
+
+        # 6. REQ_REMOVE_MAIL / LIST / SET_LIST (1015/4, 9, 26)
+        if sub_s in ("4", "9", "26") and is_ok:
+            mc = self._ensure_mail_ctrl()
+            removed = False
+            mids = data_obj.get("midArray") or ctx.get("midArray")
+            if isinstance(mids, list):
+                for m in mids:
+                    if mc["mails"].pop(str(m), None) is not None:
+                        removed = True
+            st = data_obj.get("setType") or ctx.get("setType")
+            if st not in (None, "") and isinstance(data_obj.get("numInfo"), dict):
+                mc["numInfo"][str(st)] = copy.deepcopy(data_obj["numInfo"])
+                removed = True
+            num_map = data_obj.get("numInfoMap")
+            if isinstance(num_map, dict):
+                for st_k, st_v in num_map.items():
+                    if isinstance(st_v, dict):
+                        mc["numInfo"][str(st_k)] = copy.deepcopy(st_v)
+                        removed = True
+            return removed
+
+        return False
 
     # ──────────────────────────────────────────────────────────────────────────
     # Notification Handlers (Lua Model Synchronization)
@@ -2842,6 +3264,53 @@ class LiveMemoryEngine:
                 smart_deep_merge(arena, rdata, in_place=True)
                 keys.extend(list(rdata.keys())[:3])
         return {"ctrl": "playerArenaCtrl", "updated": bool(keys), "keys": keys}
+
+    def _handle_notify_mail(self, notify_data: Any) -> Dict[str, Any]:
+        """
+        Synchronizes NOTIFY_MAIL (CMD 1009 / SUBCMD 5) into init_data['mailCtrl'],
+        matching mailCtrl.lua RSP.updateDataRsp (notifyType='new' and 'autoRemove').
+        """
+        mc = self._ensure_mail_ctrl()
+        mails_map = mc["mails"]
+        items = notify_data if isinstance(notify_data, list) else [notify_data]
+        keys: List[str] = []
+        touched_sets: Set[int] = set()
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            ntype = str(item.get("notifyType") or "").strip()
+            if ntype == "new":
+                mail_data = item.get("mailData")
+                norm = _normalize_mail_entry(mail_data)
+                if norm is not None:
+                    mid_s = str(norm["mid"])
+                    mails_map[mid_s] = norm
+                    st = norm["mailSetType"]
+                    if st > 0:
+                        touched_sets.add(st)
+                        st_info = mc["numInfo"].setdefault(str(st), {})
+                        if isinstance(st_info, dict):
+                            key_info = st_info.setdefault("key", {"num": 0, "newNum": 0})
+                            if isinstance(key_info, dict):
+                                key_info["num"] = int(key_info.get("num", 0) or 0) + 1
+                                if norm["isView"] == 0:
+                                    key_info["newNum"] = int(key_info.get("newNum", 0) or 0) + 1
+                    keys.append(f"new:{mid_s}")
+            elif ntype == "autoRemove":
+                rm_data = item.get("rmData")
+                rm_list = rm_data.get("maillist") if isinstance(rm_data, dict) else None
+                if isinstance(rm_list, list):
+                    for rm_entry in rm_list:
+                        mid = rm_entry.get("mid") if isinstance(rm_entry, dict) else rm_entry
+                        if mid not in (None, ""):
+                            if mails_map.pop(str(mid), None) is not None:
+                                keys.append(f"rm:{mid}")
+
+        for st in touched_sets:
+            self._trim_mail_cache(mails_map, st)
+
+        return {"ctrl": "mailCtrl", "updated": bool(keys), "keys": keys}
 
     def _handle_notify_stuff_workshop(self, notify_data: Any) -> Dict[str, Any]:
         """Synchronizes STUFFWORKSHOP_REFINERY (1002) by full replace + queueCtrl['1238'] sync."""

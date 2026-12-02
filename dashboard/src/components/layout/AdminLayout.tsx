@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
-import { Users, Activity, LogOut, Sun, Moon, Store, ShieldCheck, Menu, X, Landmark, Ban } from 'lucide-react'
+import { Users, Activity, LogOut, Sun, Moon, Store, ShieldCheck, Menu, X, Landmark, Ban, Package } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../../hooks/useAuth'
 import { useAppStore } from '../../store/appStore'
@@ -28,6 +28,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
   const isProxiesActive = location.pathname.startsWith('/admin/proxies')
   const isUsersCastlesActive = location.pathname.startsWith('/admin/users-castles')
   const isBannedCastlesActive = location.pathname.startsWith('/admin/banned-castles')
+  const isPackagesActive = location.pathname.startsWith('/admin/packages')
 
   useEffect(() => {
     if (title) {
@@ -252,6 +253,19 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         <Ban size={18} className={isBannedCastlesActive ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'} />
                         <span>{t('admin.layout.bannedShort')}</span>
                       </Link>
+
+                      <Link
+                        to="/admin/packages"
+                        onClick={() => setMobileDrawerOpen(false)}
+                        className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold cursor-pointer ${
+                          isPackagesActive
+                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/80 dark:border-emerald-500/30 shadow-xs'
+                            : 'text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        <Package size={18} className={isPackagesActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
+                        <span>{t('admin.layout.packagesShort')}</span>
+                      </Link>
                     </>
                   )}
                 </nav>
@@ -385,6 +399,19 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                   >
                     <Ban size={14} className={isBannedCastlesActive ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'} />
                     <span>{t('admin.layout.bannedShort')}</span>
+                  </Link>
+
+                  <Link
+                    to="/admin/packages"
+                    className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg cursor-pointer ${
+                      isPackagesActive
+                        ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
+                        : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
+                    }`}
+                    title={t('admin.layout.packagesShort')}
+                  >
+                    <Package size={14} className={isPackagesActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
+                    <span>{t('admin.layout.packagesShort')}</span>
                   </Link>
                 </>
               )}

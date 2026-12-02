@@ -3151,6 +3151,9 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         تفعيل مكافأة سرعة الجمع (صغيرة -> كبيرة -> سوبر) مرة واحدة فقط قبل أول مهمة جمع مؤهلة
         إذا كانت مفعّلة في قاعدة البيانات (0-Network إذا كان الباف نشطاً، وطلب 1004/2 واحد فقط عند الحاجة).
         """
+        allowed_mm = mgr_cfg.get("_allowed_tasks")
+        if isinstance(allowed_mm, (list, set, tuple)) and "gather_speed_buff" not in allowed_mm:
+            return
         buff_cfg = self._get_subtask_db_config(mgr_cfg, "gather_speed_buff", ("gather_buff",))
         if not buff_cfg.get("enabled", False):
             return
@@ -3342,10 +3345,21 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                     self.log(f"🛑 [MarchManager] {abort_reason}")
                     break
 
-            # 1) التحقق من التفعيل في قاعدة البيانات وجلب بيانات المهمة
+            # 1) التحقق من التفعيل في قاعدة البيانات وفحص صلاحية باقة القلعة (المحمّلة بداية الدورة فقط)
             sub_cfg = self._get_subtask_db_config(mgr_cfg, p_key, step["aliases"])
             if not sub_cfg.get("enabled", False):
                 continue
+
+            allowed_mm = mgr_cfg.get("_allowed_tasks")
+            if isinstance(allowed_mm, (list, set, tuple)):
+                if p_key == "hunt_monsters":
+                    m_t = str(sub_cfg.get("monster_type") or "normal").strip().lower()
+                    req_feat = "hunt_monsters_nebula" if m_t in ("nebula", "nebula_monster", "cloud") else "hunt_monsters_normal"
+                else:
+                    req_feat = p_key
+                if req_feat not in allowed_mm:
+                    self.log(f"🔒 [MarchManager -> {p_label}] تم التخطي (غير مشمولة في باقة القلعة الحالية).")
+                    continue
 
             # 2) فحص الأهلية الخاصة بالقلعة من الذاكرة الحية (0-Network)
             eligible, elig_reason = self._is_priority_eligible_for_castle(p_key, sub_cfg)

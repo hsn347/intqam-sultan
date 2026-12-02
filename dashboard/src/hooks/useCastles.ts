@@ -3,7 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   fetchCastles, fetchCastle, createCastle, updateCastle,
   updateCastleCredentials, toggleCastleActive, deleteCastle,
-  startBot, stopBot, stopUserBots, getWsBaseUrl, getWsAuthQuery
+  startBot, stopBot, stopUserBots, getWsBaseUrl, getWsAuthQuery,
+  fetchUserSubscriptionsWallet, updateCastleSubscriptionsApi, updateSubscriptionCastlesApi,
 } from '../lib/botApi'
 import type { Castle, BotState, CastleConfig } from '../types'
 import { DEFAULT_CASTLE_CONFIG } from '../types'
@@ -103,9 +104,10 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
     forge_equipment:    { ...(def.forge_equipment || { enabled: false, category: 'weapon' }), ...((fc.forge_equipment as Record<string, unknown>) || {}) },
     daily_train:        { ...(def.daily_train || { enabled: false }), ...((fc.daily_train as Record<string, unknown>) || {}) },
     daily_quest:        { ...(def.daily_quest || { enabled: true }), ...((fc.daily_quest as Record<string, unknown>) || {}) },
+    mail_rewards:       { ...(def.mail_rewards || { enabled: true }), ...((fc.mail_rewards as Record<string, unknown>) || {}) },
     arena:              { ...(def.arena || { enabled: false, mode: 'daily', arena_type: 'kingdom', auto_claim_rewards: true }), ...((fc.arena as Record<string, unknown>) || {}) },
     hero_trial:         { ...(def.hero_trial || { enabled: false }), ...((fc.hero_trial as Record<string, unknown>) || {}) },
-    command_hall:       { ...(def.command_hall || { enabled: false, mode: 'daily', allow_marches: true, allow_snipe: true, allow_rescue: true, allow_dialogue: true, allow_army_group: true, auto_claim_rewards: true, auto_upgrade_hall: true }), ...((fc.command_hall as Record<string, unknown>) || {}) },
+    command_hall:       { ...(def.command_hall || { enabled: false, mode: 'daily', max_rounds: 1, allow_marches: true, allow_snipe: true, allow_rescue: true, allow_dialogue: true, allow_army_group: true, auto_claim_rewards: true, auto_upgrade_hall: true }), ...((fc.command_hall as Record<string, unknown>) || {}) },
     stamina: {
       ...def.stamina,
       ...((fc.stamina as Record<string, unknown>) || {}),
@@ -153,59 +155,85 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
   } as CastleConfig
 }
 
-// ─── Persistent Local Storage Cache for Castles (Instant 0ms App Launch) ──
+// ─── Persistent Local Storage Cache for Castles (Instant 0ms App Launch, Non-Blocking Write) ──
 const CASTLES_CACHE_PREFIX = 'ibra_castles_cache_'
+const _castlesCacheMem = new Map<string, { items: Castle[]; timestamp?: number }>()
+const _pendingSaveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
-export function getCachedCastles(userId: string) {
-  if (typeof window === 'undefined' || !userId) return undefined
+function _readCastlesCacheEntry(userId: string): { items: Castle[]; timestamp?: number } | null {
+  if (typeof window === 'undefined' || !userId) return null
+  const mem = _castlesCacheMem.get(userId)
+  if (mem) return mem
   try {
     const raw = localStorage.getItem(`${CASTLES_CACHE_PREFIX}${userId}`)
-    if (!raw) return undefined
+    if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
-      return {
-        pages: [{ items: parsed.items as Castle[] }],
-        pageParams: [null],
+    if (parsed && Array.isArray(parsed.items)) {
+      const entry = {
+        items: parsed.items as Castle[],
+        timestamp: typeof parsed.timestamp === 'number' ? parsed.timestamp : undefined,
       }
+      _castlesCacheMem.set(userId, entry)
+      return entry
     }
   } catch {
     // ignore
+  }
+  return null
+}
+
+export function getCachedCastles(userId: string) {
+  const entry = _readCastlesCacheEntry(userId)
+  if (entry && entry.items.length > 0) {
+    return {
+      pages: [{ items: entry.items }],
+      pageParams: [null],
+    }
   }
   return undefined
 }
 
 export function getCachedCastlesTimestamp(userId: string): number | undefined {
-  if (typeof window === 'undefined' || !userId) return undefined
-  try {
-    const raw = localStorage.getItem(`${CASTLES_CACHE_PREFIX}${userId}`)
-    if (!raw) return undefined
-    const parsed = JSON.parse(raw)
-    return typeof parsed.timestamp === 'number' ? parsed.timestamp : undefined
-  } catch {
-    return undefined
-  }
+  return _readCastlesCacheEntry(userId)?.timestamp
 }
 
 export function saveCachedCastles(userId: string, items: Castle[]) {
   if (typeof window === 'undefined' || !userId || !items) return
-  try {
-    // 🛡️ حماية الكاش: إذا وردت مصفوفة فارغة وكان لدى المستخدم قلاع حقيقية محفوظة مسبقاً،
-    // لا نمسحها فوراً لتجنب فقدان البيانات المؤقت أثناء إعادة التحميل أو انقطاع التوثيق
-    if (items.length === 0) {
-      const raw = localStorage.getItem(`${CASTLES_CACHE_PREFIX}${userId}`)
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
-          return
-        }
-      }
+  // 🛡️ حماية الكاش: لا نمسح الكاش المحلي إذا وردت مصفوفة فارغة مؤقتاً
+  if (items.length === 0) {
+    const existing = _readCastlesCacheEntry(userId)
+    if (existing && existing.items.length > 0) return
+  }
+
+  const now = Date.now()
+  _castlesCacheMem.set(userId, { items, timestamp: now })
+
+  // تأجيل JSON.stringify + localStorage.setItem خارج إطار الرسم لمنع تجميد الواجهة
+  const prevTimer = _pendingSaveTimers.get(userId)
+  if (prevTimer) clearTimeout(prevTimer)
+
+  const writeToStorage = () => {
+    _pendingSaveTimers.delete(userId)
+    const latest = _castlesCacheMem.get(userId)
+    if (!latest) return
+    try {
+      localStorage.setItem(
+        `${CASTLES_CACHE_PREFIX}${userId}`,
+        JSON.stringify({ items: latest.items, timestamp: latest.timestamp })
+      )
+    } catch {
+      // ignore
     }
-    localStorage.setItem(
-      `${CASTLES_CACHE_PREFIX}${userId}`,
-      JSON.stringify({ items, timestamp: Date.now() })
-    )
-  } catch {
-    // ignore
+  }
+
+  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+  if (typeof ric === 'function') {
+    const timer = setTimeout(() => {
+      ric(writeToStorage, { timeout: 1000 })
+    }, 60)
+    _pendingSaveTimers.set(userId, timer)
+  } else {
+    _pendingSaveTimers.set(userId, setTimeout(writeToStorage, 80))
   }
 }
 
@@ -282,23 +310,22 @@ export interface RealBotStatusResult {
   seal_reason?: string | null
 }
 
+const OFFLINE_REAL_STATUS: RealBotStatusResult = {
+  status: 'offline',
+  next_run_time: null,
+  status_message: null,
+  is_sealed: false,
+  seal_type: null,
+  seal_reason: null,
+}
+
 export function useRealBotStatus(castleId: string, enabled: boolean = true): RealBotStatusResult {
   const qc = useQueryClient()
-  const [status, setStatus] = useState<RealStatus>('offline')
-  const [nextRunTime, setNextRunTime] = useState<string | null>(null)
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
-  const [isSealed, setIsSealed] = useState<boolean>(false)
-  const [sealType, setSealType] = useState<number | null>(null)
-  const [sealReason, setSealReason] = useState<string | null>(null)
+  const [state, setState] = useState<RealBotStatusResult>(OFFLINE_REAL_STATUS)
 
   useEffect(() => {
     if (!enabled || !castleId) {
-      setStatus('offline')
-      setNextRunTime(null)
-      setStatusMessage(null)
-      setIsSealed(false)
-      setSealType(null)
-      setSealReason(null)
+      setState(prev => (prev === OFFLINE_REAL_STATUS ? prev : OFFLINE_REAL_STATUS))
       return
     }
 
@@ -308,8 +335,36 @@ export function useRealBotStatus(castleId: string, enabled: boolean = true): Rea
     let destroyed = false
     let prevStatus: RealStatus | null = null
 
-    function handleIncomingStatus(nextSt: RealStatus) {
-      setStatus(nextSt)
+    function updateState(patch: Partial<RealBotStatusResult>) {
+      setState(prev => {
+        const nextStatus = patch.status ?? prev.status
+        const nextRun = patch.next_run_time !== undefined ? patch.next_run_time : prev.next_run_time
+        const nextMsg = patch.status_message !== undefined ? patch.status_message : prev.status_message
+        const nextSealed = patch.is_sealed !== undefined ? patch.is_sealed : prev.is_sealed
+        const nextSealType = patch.seal_type !== undefined ? patch.seal_type : prev.seal_type
+        const nextSealReason = patch.seal_reason !== undefined ? patch.seal_reason : prev.seal_reason
+        if (
+          prev.status === nextStatus &&
+          prev.next_run_time === nextRun &&
+          prev.status_message === nextMsg &&
+          prev.is_sealed === nextSealed &&
+          prev.seal_type === nextSealType &&
+          prev.seal_reason === nextSealReason
+        ) {
+          return prev
+        }
+        return {
+          status: nextStatus,
+          next_run_time: nextRun,
+          status_message: nextMsg,
+          is_sealed: nextSealed,
+          seal_type: nextSealType,
+          seal_reason: nextSealReason,
+        }
+      })
+    }
+
+    function notifyStatusTransition(nextSt: RealStatus) {
       if ((nextSt === 'pending' || nextSt === 'rejected') && prevStatus && prevStatus !== nextSt) {
         void qc.invalidateQueries({ queryKey: ['castles'] })
         if (typeof window !== 'undefined') {
@@ -327,38 +382,45 @@ export function useRealBotStatus(castleId: string, enabled: boolean = true): Rea
           if (destroyed) return
           ws = new WebSocket(`${WS_BASE}/ws/status/${castleId}${authQuery}`)
 
-        ws.onmessage = (e) => {
-          const raw = e.data?.trim()
-          if (!raw) return
-          if (raw.startsWith('{')) {
-            try {
-              const parsed = JSON.parse(raw)
-              if (parsed.status) handleIncomingStatus(parsed.status as RealStatus)
-              if (parsed.next_run_time !== undefined) setNextRunTime(parsed.next_run_time)
-              if (parsed.status_message !== undefined) setStatusMessage(parsed.status_message)
-              if (parsed.is_sealed !== undefined) setIsSealed(Boolean(parsed.is_sealed))
-              if (parsed.seal_type !== undefined) setSealType(parsed.seal_type)
-              if (parsed.seal_reason !== undefined) setSealReason(parsed.seal_reason)
-            } catch {
-              // fallback
+          ws.onmessage = (e) => {
+            const raw = e.data?.trim()
+            if (!raw) return
+            if (raw.startsWith('{')) {
+              try {
+                const parsed = JSON.parse(raw)
+                const patch: Partial<RealBotStatusResult> = {}
+                if (parsed.status) {
+                  patch.status = parsed.status as RealStatus
+                  notifyStatusTransition(parsed.status as RealStatus)
+                }
+                if (parsed.next_run_time !== undefined) patch.next_run_time = parsed.next_run_time
+                if (parsed.status_message !== undefined) patch.status_message = parsed.status_message
+                if (parsed.is_sealed !== undefined) patch.is_sealed = Boolean(parsed.is_sealed)
+                if (parsed.seal_type !== undefined) patch.seal_type = parsed.seal_type
+                if (parsed.seal_reason !== undefined) patch.seal_reason = parsed.seal_reason
+                updateState(patch)
+              } catch {
+                // fallback
+              }
+            } else {
+              const st = raw as RealStatus
+              notifyStatusTransition(st)
+              updateState({ status: st })
             }
-          } else {
-            handleIncomingStatus(raw as RealStatus)
           }
-        }
 
-        ws.onclose = (ev) => {
-          if (!destroyed) {
-            setStatus('offline')
-            reconnectTimer = setTimeout(connect, ev.code === 1008 ? 15000 : 3000)
+          ws.onclose = (ev) => {
+            if (!destroyed) {
+              updateState({ status: 'offline' })
+              reconnectTimer = setTimeout(connect, ev.code === 1008 ? 15000 : 3000)
+            }
           }
-        }
 
-        ws.onerror = () => {
-          ws?.close()
-        }
+          ws.onerror = () => {
+            ws?.close()
+          }
         } catch {
-          setStatus('offline')
+          updateState({ status: 'offline' })
           if (!destroyed) reconnectTimer = setTimeout(connect, 3000)
         }
       })()
@@ -371,16 +433,9 @@ export function useRealBotStatus(castleId: string, enabled: boolean = true): Rea
       if (reconnectTimer) clearTimeout(reconnectTimer)
       ws?.close()
     }
-  }, [castleId, enabled])
+  }, [castleId, enabled, qc])
 
-  return {
-    status,
-    next_run_time: nextRunTime,
-    status_message: statusMessage,
-    is_sealed: isSealed,
-    seal_type: sealType,
-    seal_reason: sealReason,
-  }
+  return state
 }
 
 // ─── Real-time status for all user castles via a single WebSocket ──────────
@@ -612,12 +667,25 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
       return res.castle
     },
     onSuccess: (updatedCastle) => {
+      // دمج آمن يحمي حقول الباقات (allowed_tasks / packages / subscription_ids) من المسح إذا لم ترد في رد جزئي
+      const mergePreservingPackages = (prev: Castle | undefined, next: Castle | undefined): Castle => {
+        const merged = {
+          ...(prev || {}),
+          ...(next || {}),
+          config: mergeCastleConfig(((next?.config || prev?.config) as unknown as Record<string, unknown>) || {}),
+        } as Castle
+        if (next && next.allowed_tasks === undefined && prev && prev.allowed_tasks !== undefined) {
+          merged.allowed_tasks = prev.allowed_tasks
+          merged.packages = prev.packages
+          merged.subscription_ids = prev.subscription_ids
+        }
+        return merged
+      }
+
       // 1. تحديث مباشر لكاش القلعة الفردية المتزامنة مع useCastle(userId, castleId)
       if (updatedCastle) {
-        const formatted = {
-          ...updatedCastle,
-          config: mergeCastleConfig((updatedCastle.config as unknown as Record<string, unknown>) || {}),
-        }
+        const prevSingle = qc.getQueryData<Castle>(['castle', userId, castleId])
+        const formatted = mergePreservingPackages(prevSingle, updatedCastle)
         qc.setQueryData(['castle', userId, castleId], formatted)
         qc.setQueryData(['castle', castleId], formatted)
       } else {
@@ -632,13 +700,7 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
           const updatedPages = old.pages.map((page: any) => ({
             ...page,
             items: (page.items || []).map((c: Castle) =>
-              c.id === castleId
-                ? {
-                    ...c,
-                    ...(updatedCastle || {}),
-                    config: mergeCastleConfig(((updatedCastle?.config || c.config) as unknown as Record<string, unknown>) || {}),
-                  }
-                : c
+              c.id === castleId ? mergePreservingPackages(c, updatedCastle) : c
             ),
           }))
           const allItems = updatedPages.flatMap((p: any) => p.items)
@@ -647,13 +709,7 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
         }
         if (Array.isArray(old)) {
           const updatedArr = old.map((c: Castle) =>
-            c.id === castleId
-              ? {
-                  ...c,
-                  ...(updatedCastle || {}),
-                  config: mergeCastleConfig(((updatedCastle?.config || c.config) as unknown as Record<string, unknown>) || {}),
-                }
-              : c
+            c.id === castleId ? mergePreservingPackages(c, updatedCastle) : c
           )
           saveCachedCastles(userId, updatedArr)
           return updatedArr
@@ -689,20 +745,80 @@ export function useBatchUpdateCastleConfigs(userId: string) {
   })
 }
 
+// ─── User package wallet ───────────────────────────────────
+export function useUserWallet(userId: string, enabled = true) {
+  return useQuery({
+    queryKey: ['user_wallet', userId],
+    queryFn: fetchUserSubscriptionsWallet,
+    staleTime: 15_000,
+    enabled: Boolean(userId) && enabled,
+  })
+}
+
+// ─── Assign / switch / detach multi-packages on a castle ───
+export function useUpdateCastleSubscriptions(userId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({
+      castleId,
+      subscriptionIds,
+      requestedPackageIds,
+    }: {
+      castleId: string
+      subscriptionIds: number[]
+      requestedPackageIds?: string[]
+    }) => {
+      return await updateCastleSubscriptionsApi(castleId, subscriptionIds, requestedPackageIds)
+    },
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ['castles', userId] })
+      qc.invalidateQueries({ queryKey: ['castle', userId, vars.castleId] })
+      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
+    },
+  })
+}
+
+// ─── Bulk assign/update all castles for one subscription ───
+export function useUpdateSubscriptionCastles(userId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ subId, castleIds }: { subId: number; castleIds: string[] }) => {
+      return await updateSubscriptionCastlesApi(subId, castleIds)
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['castles', userId] })
+      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
+    },
+  })
+}
+
 // ─── Add new castle ───────────────────────────────────────
 export function useAddCastle(userId: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async ({ email, password }: { email: string; password: string }) => {
+    mutationFn: async ({
+      email,
+      password,
+      subscription_ids,
+      requested_package_ids,
+    }: {
+      email: string
+      password: string
+      subscription_ids?: number[]
+      requested_package_ids?: string[]
+    }) => {
       const res = await createCastle({
         email: email.trim(),
         password: password.trim(),
         config: DEFAULT_CASTLE_CONFIG as unknown as Record<string, unknown>,
+        subscription_ids,
+        requested_package_ids,
       })
       return { id: res.castle.id, isPending: !res.castle.is_active }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['castles', userId] })
+      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
       qc.invalidateQueries({ queryKey: ['user', userId] })
       qc.invalidateQueries({ queryKey: ['admin_users'] })
       qc.invalidateQueries({ queryKey: ['admin_stats'] })
@@ -764,6 +880,7 @@ export function useDeleteCastle(userId: string) {
         }
       })
       qc.invalidateQueries({ queryKey: ['castles', userId] })
+      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
       qc.invalidateQueries({ queryKey: ['user', userId] })
       qc.invalidateQueries({ queryKey: ['admin_users'] })
       qc.invalidateQueries({ queryKey: ['admin_stats'] })

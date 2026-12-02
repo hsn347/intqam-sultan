@@ -5,6 +5,7 @@ tasks — حزمة مهام البوت المستقلة للعبة انتقام 
 
 from tasks.base_task import BaseTask, TaskResult, ConnectionCircuitBreakerError
 from tasks.port import PortTask
+from tasks.mail_rewards import MailRewardsTask
 from tasks.merchant_ship import MerchantShipTask
 from tasks.treasure import TreasureTask
 from tasks.city_harvest import CityHarvestTask
@@ -38,6 +39,7 @@ __all__ = [
     "TaskResult",
     "ConnectionCircuitBreakerError",
     "PortTask",
+    "MailRewardsTask",
     "MerchantShipTask",
     "TreasureTask",
     "CityHarvestTask",

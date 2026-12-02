@@ -1,0 +1,20 @@
+[Unit]
+Description=Intqam-Sultan Standalone Bot Engine (Loopback Only)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/var/www/intqam-sultan
+EnvironmentFile=-/var/www/intqam-sultan/.internal_secret
+ExecStart=/var/www/intqam-sultan/venv/bin/python bot_engine.py --host 127.0.0.1 --port 8766
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+Environment=PYTHONUNBUFFERED=1
+Environment=ENGINE_PORT=8766
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

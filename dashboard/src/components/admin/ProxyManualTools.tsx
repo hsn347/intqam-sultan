@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
-import { Search, X, ArrowRightLeft, Check, RefreshCw, Unlink, Users, AlertTriangle } from 'lucide-react'
+import { Search, X, ArrowRightLeft, Check, RefreshCw, Unlink, Users, AlertTriangle, RotateCcw, Ban } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   lookupAdminProxyCastles,
   assignCastleProxy,
   assignUserProxy,
-  drainAdminProxy,
+  drainAdminProxies,
+  restoreAdminProxy,
   unbindAdminProxy,
   type ProxyCardInfo,
   type ProxyLookupItem,
@@ -18,9 +19,10 @@ import {
 export type MoveTarget =
   | { kind: 'castle'; email: string; label: string; currentIndex: number | null }
   | { kind: 'user'; uid: string; label: string; currentIndex: number | null }
-  | { kind: 'drain'; fromIndex: number; fromIp: string; count: number }
+  | { kind: 'drain'; ips: string[]; count: number }
+  | { kind: 'restore'; ip: string }
 
-// ─── Move / Drain modal ────────────────────────────────────────
+// ─── Move / Drain / Restore modal ──────────────────────────────
 export function ProxyMoveModal({
   target,
   proxies,
@@ -39,26 +41,53 @@ export function ProxyMoveModal({
   const [busy, setBusy] = useState(false)
 
   const isDrain = target.kind === 'drain'
-  const currentIndex = target.kind === 'drain' ? target.fromIndex : target.currentIndex
+  const isRestore = target.kind === 'restore'
+  const isActionOnly = isDrain || isRestore
+  const currentIndex = target.kind === 'castle' || target.kind === 'user' ? target.currentIndex : null
 
   const title =
     target.kind === 'castle'
       ? t('admin.proxies.manage.moveCastleTitle')
       : target.kind === 'user'
       ? t('admin.proxies.manage.moveUserTitle')
+      : target.kind === 'restore'
+      ? t('admin.proxies.manage.restoreTitle')
+      : target.ips.length > 1
+      ? t('admin.proxies.manage.drainBatchTitle', { count: target.ips.length })
       : t('admin.proxies.manage.drainTitle')
 
+  const subtitle =
+    target.kind === 'restore'
+      ? t('admin.proxies.manage.restoreDesc', { ip: target.ip })
+      : target.kind === 'drain'
+      ? target.ips.length > 1
+        ? target.count > 0
+          ? t('admin.proxies.manage.drainBatchDesc', { proxies: target.ips.length, count: target.count })
+          : t('admin.proxies.manage.drainBatchEmptyDesc', { proxies: target.ips.length })
+        : target.count > 0
+        ? t('admin.proxies.manage.drainDesc', { count: target.count, ip: target.ips[0] })
+        : t('admin.proxies.manage.drainEmptyDesc', { ip: target.ips[0] })
+      : target.label
+
   const handleConfirm = async () => {
-    if (!isDrain && selected === null) return
+    if (!isActionOnly && selected === null) return
     setBusy(true)
     try {
       let res: ProxyOpResult
       if (target.kind === 'castle') res = await assignCastleProxy(target.email, selected as number)
       else if (target.kind === 'user') res = await assignUserProxy(target.uid, selected as number)
-      else res = await drainAdminProxy(target.fromIndex)
+      else if (target.kind === 'restore') res = await restoreAdminProxy(target.ip)
+      else res = await drainAdminProxies(target.ips)
 
-      if (isDrain) {
-        toast.success(t('admin.proxies.manage.drained', { count: res.moved, ips: Object.keys(res.targets || {}).length }))
+      if (isRestore) {
+        toast.success(t('admin.proxies.manage.restored', { ip: res.restored_ip || (target.kind === 'restore' ? target.ip : '') }))
+      } else if (isDrain) {
+        const drainedCount = res.drained_ips?.length || (target.kind === 'drain' ? target.ips.length : 1)
+        if (res.moved > 0) {
+          toast.success(t('admin.proxies.manage.drained', { count: res.moved, ips: Object.keys(res.targets || {}).length }))
+        } else {
+          toast.success(t('admin.proxies.manage.drainedEmpty', { proxies: drainedCount }))
+        }
       } else {
         toast.success(t('admin.proxies.manage.moved', { count: res.moved, ip: res.ip || '' }))
       }
@@ -82,15 +111,19 @@ export function ProxyMoveModal({
       >
         <div className="flex justify-between items-start gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="bg-emerald-500/10 p-2.5 border border-emerald-500/20 rounded-xl text-emerald-600 shrink-0">
-              <ArrowRightLeft size={20} />
+            <div className={`p-2.5 border rounded-xl shrink-0 ${
+              isDrain
+                ? 'bg-rose-500/10 border-rose-500/20 text-rose-600'
+                : isRestore
+                ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600'
+                : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600'
+            }`}>
+              {isDrain ? <Ban size={20} /> : isRestore ? <RotateCcw size={20} /> : <ArrowRightLeft size={20} />}
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-slate-900 dark:text-white text-base">{title}</h3>
-              <p className="text-slate-500 dark:text-slate-400 text-xs truncate" dir="auto">
-                {target.kind === 'drain'
-                  ? t('admin.proxies.manage.drainDesc', { count: target.count, ip: target.fromIp })
-                  : target.label}
+              <p className="text-slate-500 dark:text-slate-400 text-xs" dir="auto">
+                {subtitle}
               </p>
             </div>
           </div>
@@ -99,19 +132,30 @@ export function ProxyMoveModal({
           </button>
         </div>
 
-        {!isDrain && (
+        {isDrain && target.ips.length > 1 && (
+          <div className="flex flex-wrap gap-1.5 bg-slate-50 dark:bg-white/5 p-2.5 border border-slate-200/70 dark:border-white/10 rounded-xl font-mono text-[11px] text-slate-700 dark:text-slate-200" dir="ltr">
+            {target.ips.map(ip => (
+              <span key={ip} className="bg-rose-500/10 px-2 py-0.5 border border-rose-500/20 rounded-md text-rose-700 dark:text-rose-300">
+                {ip}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {!isActionOnly && (
           <div className="space-y-1.5 max-h-64 overflow-y-auto pe-1">
             <div className="font-semibold text-[11px] text-slate-500 dark:text-slate-400">{t('admin.proxies.manage.chooseProxy')}</div>
             {proxies.map(p => {
               const idx = p.index ?? -1
               const isCurrent = idx === currentIndex
+              const isDrained = Boolean(p.is_drained)
               const test = testResults[p.ip]
               const isSel = selected === idx
               return (
                 <button
                   key={p.ip}
                   type="button"
-                  disabled={isCurrent || idx < 0}
+                  disabled={isCurrent || isDrained || idx < 0}
                   onClick={() => setSelected(idx)}
                   className={`flex items-center justify-between gap-2 px-3 py-2 border rounded-xl w-full text-start text-xs cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
                     isSel
@@ -131,7 +175,8 @@ export function ProxyMoveModal({
                     )}
                     <span>{p.country}</span>
                     <span className="font-mono">{p.assigned_castles?.length || 0}</span>
-                    {isCurrent && <span className="font-bold text-emerald-600">{t('admin.proxies.manage.current')}</span>}
+                    {isDrained && <span className="font-bold text-rose-600 dark:text-rose-400">{t('admin.proxies.manage.drainedShort')}</span>}
+                    {isCurrent && !isDrained && <span className="font-bold text-emerald-600">{t('admin.proxies.manage.current')}</span>}
                   </span>
                 </button>
               )
@@ -139,9 +184,13 @@ export function ProxyMoveModal({
           </div>
         )}
 
-        <div className="flex items-start gap-2 bg-amber-500/10 p-2.5 border border-amber-500/25 rounded-xl text-amber-700 dark:text-amber-300 text-[11px] leading-relaxed">
+        <div className={`flex items-start gap-2 p-2.5 border rounded-xl text-[11px] leading-relaxed ${
+          isRestore
+            ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+            : 'bg-amber-500/10 border-amber-500/25 text-amber-700 dark:text-amber-300'
+        }`}>
           <AlertTriangle size={14} className="mt-0.5 shrink-0" />
-          <span>{t('admin.proxies.manage.warning')}</span>
+          <span>{isRestore ? t('admin.proxies.manage.restoreNotice') : t('admin.proxies.manage.warning')}</span>
         </div>
 
         <div className="flex justify-end items-center gap-2 pt-1">
@@ -151,8 +200,10 @@ export function ProxyMoveModal({
           <button
             type="button"
             onClick={handleConfirm}
-            disabled={busy || (!isDrain && selected === null)}
-            className="flex items-center gap-1.5 bg-emerald-600 disabled:opacity-50 shadow-xs px-4 py-2 rounded-xl font-bold text-white text-xs cursor-pointer"
+            disabled={busy || (!isActionOnly && selected === null)}
+            className={`flex items-center gap-1.5 disabled:opacity-50 shadow-xs px-4 py-2 rounded-xl font-bold text-white text-xs cursor-pointer ${
+              isDrain ? 'bg-rose-600' : 'bg-emerald-600'
+            }`}
           >
             {busy ? <RefreshCw size={13} className="animate-spin" /> : <Check size={14} />}
             <span>{t('admin.proxies.modal.confirm')}</span>

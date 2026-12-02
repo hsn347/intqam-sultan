@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { Plus, Minus, Trash2, Check, RotateCcw, Loader2, SlidersHorizontal, Edit3 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { Plus, Minus, Trash2, Check, RotateCcw, Loader2, SlidersHorizontal, Edit3, Lock } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Toggle } from '../ui/Toggle'
 import { TaskTabs, TABS } from './TaskTabs'
-import { useUpdateCastleConfig } from '../../hooks/useCastles'
-import { updateCastle } from '../../lib/botApi'
+import { useUpdateCastleConfig, useUserWallet } from '../../hooks/useCastles'
+import { updateCastle, fetchPackages, getLocalizedPkgName } from '../../lib/botApi'
 import type { Castle, TaskTab, CastleConfig, StaminaConfig } from '../../types'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
@@ -271,18 +272,30 @@ function ResCard({ img, label, selected, onClick, iconSize = 20 }: { img: string
   )
 }
 
-// ─── Task Accordion Context (قائمة منسدلة أحادية: واحدة فقط تفتح في نفس الوقت) ──
+// خريطة ربط معرّفات البطاقات بالأسماء الرسمية للمهام داخل نظام الباقات
+const CARD_ID_TO_PACKAGE_KEY: Record<string, string> = {
+  combat_monsters: 'hunt_monsters_normal',
+  combat_nebula: 'hunt_monsters_nebula',
+  combat_ruins: 'explore_ruins',
+  combat_treasure_escort: 'treasure_escort',
+}
+
+// ─── Task Accordion Context (قائمة منسدلة أحادية + صلاحيات الباقات O(1)) ──
 interface TaskAccordionContextValue {
   expandedTaskId: string | null
   toggleTask: (id: string) => void
+  allowedTasks: Set<string> | null
+  unlockHints: Record<string, string>
 }
 
 const TaskAccordionContext = React.createContext<TaskAccordionContextValue>({
   expandedTaskId: null,
   toggleTask: () => {},
+  allowedTasks: null,
+  unlockHints: {},
 })
 
-/** صف مهمة متوافق مع الجوال: التفعيل منفصل عن فتح الخيارات + شارة ملخص ذكية */
+/** صف مهمة متوافق مع الجوال: التفعيل منفصل عن فتح الخيارات + شارة ملخص ذكية + قفل الباقة */
 function TaskRow({
   id, img, emoji, label, desc, summary, summaryTone = 'default', enabled, onToggle, children, comingSoon = true, badge, alwaysOpen = false, openWithToggle = false,
 }: {
@@ -292,34 +305,39 @@ function TaskRow({
   children?: React.ReactNode; comingSoon?: boolean; badge?: React.ReactNode; alwaysOpen?: boolean; openWithToggle?: boolean;
 }) {
   const { t } = useTranslation()
-  const { expandedTaskId, toggleTask } = React.useContext(TaskAccordionContext)
+  const { expandedTaskId, toggleTask, allowedTasks, unlockHints } = React.useContext(TaskAccordionContext)
   const taskId = id || label
+  const pkgKey = id ? (CARD_ID_TO_PACKAGE_KEY[id] || id) : ''
+  const isPkgLocked = Boolean(!comingSoon && allowedTasks !== null && pkgKey && !allowedTasks.has(pkgKey))
+  const isBlocked = comingSoon || isPkgLocked
+  const lockPkgName = isPkgLocked ? unlockHints[pkgKey] : undefined
   const hasOptions = Boolean(children)
   const isAccordion = hasOptions && !alwaysOpen && !openWithToggle
-  const isOpen = hasOptions && !comingSoon && (alwaysOpen || (openWithToggle ? enabled : expandedTaskId === taskId))
+  const isOpen = hasOptions && !isBlocked && (alwaysOpen || (openWithToggle ? enabled : expandedTaskId === taskId))
 
   return (
     <div
       className={clsx(
         'task-row-card',
-        enabled && !comingSoon ? 'enabled' : 'disabled',
-        comingSoon && 'coming-soon',
+        enabled && !isBlocked ? 'enabled' : 'disabled',
+        isBlocked && 'coming-soon',
         isOpen && 'task-row-expanded'
       )}
       style={{
-        background: enabled && !comingSoon
+        background: enabled && !isBlocked
           ? (isOpen ? 'rgba(var(--theme-primary-rgb),0.08)' : 'rgba(var(--theme-primary-rgb),0.05)')
           : (isOpen ? 'rgba(255,255,255,0.045)' : 'rgba(255,255,255,0.025)'),
-        border: enabled && !comingSoon
+        border: enabled && !isBlocked
           ? (isOpen ? '1.5px solid rgba(var(--theme-primary-rgb),0.32)' : '1px solid rgba(var(--theme-primary-rgb),0.18)')
           : (isOpen ? '1.5px solid rgba(255,255,255,0.14)' : '1px solid rgba(255,255,255,0.08)'),
         borderRadius: '12px',
         overflow: 'hidden',
+        opacity: isPkgLocked ? 0.68 : 1,
       }}
     >
       <div
         onClick={() => {
-          if (comingSoon) return
+          if (isBlocked) return
           // الصف ذو الخيارات القابلة للطي: النقر يفتحها/يطويها، والتفعيل بالمفتاح.
           // الصف بلا خيارات أو المرتبط بالتفعيل (alwaysOpen / openWithToggle): النقر يبدّل التفعيل
           if (isAccordion) {
@@ -332,7 +350,7 @@ function TaskRow({
           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
           padding: '6px 11px', gap: '10px',
           minHeight: '42px',
-          cursor: comingSoon ? 'default' : 'pointer',
+          cursor: isBlocked ? 'not-allowed' : 'pointer',
           userSelect: 'none',
         }}
         className="active:bg-white/[0.04] task-row-header"
@@ -348,7 +366,7 @@ function TaskRow({
           ) : null}
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '3px' }}>
             <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              <div className="task-row-label" style={{ color: comingSoon ? '#9ca3af' : '#f0fdf4', fontWeight: 600, fontSize: '12.5px' }}>
+              <div className="task-row-label" style={{ color: isBlocked ? '#9ca3af' : '#f0fdf4', fontWeight: 600, fontSize: '12.5px' }}>
                 {label}
               </div>
               {badge}
@@ -369,13 +387,25 @@ function TaskRow({
                   {t('tasks.comingSoon', 'قريباً')}
                 </span>
               )}
+              {isPkgLocked && (
+                <span
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 select-none"
+                >
+                  <Lock size={10} />
+                  <span>
+                    {lockPkgName
+                      ? t('packages.unlockWithPkg', { pkg: lockPkgName })
+                      : t('packages.lockedShort')}
+                  </span>
+                </span>
+              )}
             </div>
             {desc && (
               <div className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug">
                 {desc}
               </div>
             )}
-            {isAccordion && !comingSoon && summary && (
+            {isAccordion && !isBlocked && summary && (
               <div
                 className={clsx(
                   'text-[11px] truncate leading-snug',
@@ -394,7 +424,7 @@ function TaskRow({
 
         {/* الطرف الأيسر: زر الخيارات الملائم لإبهام الجوال + زر التفعيل Toggle */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
-          {isAccordion && !comingSoon && (
+          {isAccordion && !isBlocked && (
             <button
               type="button"
               aria-label="Toggle options"
@@ -434,13 +464,13 @@ function TaskRow({
           )}
 
           <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center' }}>
-            <Toggle value={enabled} onChange={onToggle} disabled={comingSoon} size="sm" />
+            <Toggle value={isPkgLocked ? false : enabled} onChange={onToggle} disabled={isBlocked} size="sm" />
           </div>
         </div>
       </div>
 
       {/* محتوى الخيارات: يظهر عند فتح القائمة أو بشكل دائم عندما alwaysOpen=true */}
-      {hasOptions && !comingSoon && isOpen && (
+      {hasOptions && !isBlocked && isOpen && (
         <div
           className="task-row-children"
           style={{
@@ -719,6 +749,7 @@ function TaskTabContentInner({
     const forgeEquipmentDraft = (currentDraft as any)?.forge_equipment
     const dailyTrainDraft = (currentDraft as any)?.daily_train
     const dailyQuestDraft = (currentDraft as any)?.daily_quest
+    const mailRewardsDraft = (currentDraft as any)?.mail_rewards
     const buildingDraft = (currentDraft as any)?.building
     const arenaDraft = (currentDraft as any)?.arena
     const heroTrialDraft = (currentDraft as any)?.hero_trial
@@ -746,6 +777,7 @@ function TaskTabContentInner({
         forge_equipment: forgeEquipmentDraft,
         daily_train: dailyTrainDraft,
         daily_quest: dailyQuestDraft || { enabled: true },
+        mail_rewards: mailRewardsDraft || { enabled: true },
         building: buildingDraft,
         arena: arenaDraft,
         hero_trial: heroTrialDraft,
@@ -773,25 +805,34 @@ function TaskTabContentInner({
     return
   }
 
+  const performSaveRef = useRef(performSave)
+  performSaveRef.current = performSave
+
   const scheduleSave = (delayMs: number = 400) => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     setSaveStatus('idle')
     saveTimerRef.current = setTimeout(() => {
-      performSave()
+      saveTimerRef.current = null
+      performSaveRef.current()
     }, delayMs)
   }
 
   const flushSave = () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
-      performSave()
+      saveTimerRef.current = null
+      performSaveRef.current()
     }
   }
 
-  // Cleanup on unmount
+  // Cleanup on unmount — حفظ فوري لأي تعديل معلق قبل إغلاق القائمة لمنع فقدان البيانات
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+        void performSaveRef.current()
+      }
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current)
     }
   }, [castle.id, isBatchMode])
@@ -954,6 +995,7 @@ function TaskTabContentInner({
     const forgeEquipmentConfig = (draftConfig as any)?.forge_equipment
     const dailyTrainConfig = (draftConfig as any)?.daily_train
     const dailyQuestConfig = (draftConfig as any)?.daily_quest
+    const mailRewardsConfig = (draftConfig as any)?.mail_rewards
     const buildingConfig = (draftConfig as any)?.building
     const arenaConfig = (draftConfig as any)?.arena
     const heroTrialConfig = (draftConfig as any)?.hero_trial
@@ -978,6 +1020,7 @@ function TaskTabContentInner({
       ...(forgeEquipmentConfig !== undefined ? { forge_equipment: forgeEquipmentConfig } : {}),
       ...(dailyTrainConfig !== undefined ? { daily_train: dailyTrainConfig } : {}),
       ...(dailyQuestConfig !== undefined ? { daily_quest: dailyQuestConfig } : { daily_quest: { enabled: true } }),
+      ...(mailRewardsConfig !== undefined ? { mail_rewards: mailRewardsConfig } : { mail_rewards: { enabled: true } }),
       ...(buildingConfig !== undefined ? { building: buildingConfig } : {}),
       ...(arenaConfig !== undefined ? { arena: arenaConfig } : {}),
       ...(heroTrialConfig !== undefined ? { hero_trial: heroTrialConfig } : {}),
@@ -1864,7 +1907,7 @@ function TaskTabContentInner({
     const dt = (cfg as any).daily_train || { enabled: false }
     const ar = (cfg as any).arena || { enabled: false, arena_type: 'kingdom', auto_claim_rewards: true }
     const ht = (cfg as any).hero_trial || { enabled: false }
-    const ch = (cfg as any).command_hall || { enabled: false, mode: 'daily', allow_marches: false, auto_claim_rewards: true, auto_upgrade_hall: true }
+    const ch = (cfg as any).command_hall || { enabled: false, mode: 'daily', max_rounds: 1, allow_marches: false, auto_claim_rewards: true, auto_upgrade_hall: true }
     const mmDaily: any = cfg.march_manager || {}
     const dailyHuntEnabled = Boolean(mmDaily.daily_hunt?.enabled)
     const dailyGatherEnabled = Boolean(mmDaily.daily_gather?.enabled)
@@ -2473,7 +2516,7 @@ function TaskTabContentInner({
           emoji="🏛️"
           img="/images/daily/command_hall.png"
           label={t('tasks.command_hall.title', 'مهام قاعة القيادة')}
-          summary={`${ch.mode === 'full' ? t('tasks.summaryAllShort', 'الكل') : t('tasks.summaryDailyShort', 'يومي')}${ch.allow_marches ? ` • ${t('tasks.summaryMarchesOn', 'مسيرات')}` : ''}`}
+          summary={`${ch.mode === 'full' ? `${t('tasks.summaryAllShort', 'الكل')}${Number(ch.max_rounds) > 1 ? ` ×${Math.min(5, Number(ch.max_rounds))}` : ''}` : t('tasks.summaryDailyShort', 'يومي')}${ch.allow_marches ? ` • ${t('tasks.summaryMarchesOn', 'مسيرات')}` : ''}`}
           enabled={Boolean(ch.enabled)}
           onToggle={toggle('command_hall' as any)}
           comingSoon={false}
@@ -2524,6 +2567,45 @@ function TaskTabContentInner({
                 </button>
               </div>
             </div>
+
+            {/* عدد الدورات المتتالية في نمط الدورة الكاملة (1 إلى 5) */}
+            {ch.mode === 'full' && (
+              <div className="flex sm:flex-row flex-col sm:justify-between sm:items-center gap-2">
+                <span className="font-semibold text-xs" style={{ color: '#e2e8f0' }}>
+                  {t('tasks.command_hall.maxRoundsLabel', 'عدد الدورات المتتالية')}
+                </span>
+                <div
+                  className="inline-flex gap-1 p-1"
+                  style={{ background: 'rgba(255,255,255,0.05)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}
+                >
+                  {[1, 2, 3, 4, 5].map(n => {
+                    const activeRounds = Math.max(1, Math.min(5, Number(ch.max_rounds) || 1))
+                    const isSelected = activeRounds === n
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => update('command_hall' as any, { max_rounds: n }, 150)}
+                        style={{
+                          minWidth: '34px',
+                          minHeight: '34px',
+                          padding: '4px 8px',
+                          borderRadius: '8px',
+                          fontSize: '12px',
+                          fontWeight: isSelected ? 700 : 400,
+                          background: isSelected ? 'rgba(59, 130, 246, 0.25)' : 'transparent',
+                          border: isSelected ? '1px solid rgba(59, 130, 246, 0.45)' : '1px solid transparent',
+                          color: isSelected ? '#60a5fa' : '#94a3b8',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {n}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* خيار السماح بالمسير القتالي للمعارك */}
             <div style={{
@@ -3540,7 +3622,54 @@ function TaskTabContentInner({
    !cfg.march_manager.resource_help.target_y || cfg.march_manager.resource_help.target_y <= 0)
 )
 
-  return (
+  // صلاحيات المهام وفق اتحاد باقات القلعة الفعّالة (Fail-Closed للمستخدم العادي + اتحاد المحفظة في وضع الجماعي)
+  const isAdminUnlimited = castle.allowed_tasks === null
+  const { data: userWallet = [] } = useUserWallet(userId, isBatchMode && !isAdminUnlimited && Boolean(userId))
+
+  const allowedTasksSet = useMemo(() => {
+    if (isAdminUnlimited) return null
+    if (isBatchMode) {
+      const union = new Set<string>()
+      for (const sub of userWallet) {
+        if (sub.is_valid) {
+          for (const tk of sub.allowed_tasks || []) union.add(tk)
+        }
+      }
+      return union
+    }
+    return new Set<string>(Array.isArray(castle.allowed_tasks) ? castle.allowed_tasks : [])
+  }, [isAdminUnlimited, isBatchMode, userWallet, castle.allowed_tasks])
+
+  const { data: publicPackages = [] } = useQuery({
+    queryKey: ['packages_public'],
+    queryFn: () => fetchPackages(false),
+    staleTime: 120_000,
+    enabled: allowedTasksSet !== null,
+  })
+
+  const unlockHints = useMemo(() => {
+    const map: Record<string, string> = {}
+    if (!allowedTasksSet) return map
+    for (const pkg of publicPackages) {
+      const pName = getLocalizedPkgName(pkg, i18n.language)
+      for (const tk of pkg.allowed_tasks || []) {
+        if (!map[tk]) map[tk] = pName
+      }
+    }
+    return map
+  }, [allowedTasksSet, publicPackages, i18n.language])
+
+  const accordionCtxValue = useMemo(
+    () => ({
+      expandedTaskId,
+      toggleTask: toggleTaskAccordion,
+      allowedTasks: allowedTasksSet,
+      unlockHints,
+    }),
+    [expandedTaskId, allowedTasksSet, unlockHints]
+  )
+
+      return (
     <div className="relative space-y-4 w-full task-tab-content-root">
       <div className="space-y-2.5 w-full">
         <TaskTabs
@@ -3616,7 +3745,7 @@ function TaskTabContentInner({
 
 
 
-      <TaskAccordionContext.Provider value={{ expandedTaskId, toggleTask: toggleTaskAccordion }}>
+      <TaskAccordionContext.Provider value={accordionCtxValue}>
         {renderTabContent()}
       </TaskAccordionContext.Provider>
     </div>
