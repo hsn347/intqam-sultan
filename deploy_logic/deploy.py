@@ -213,7 +213,14 @@ def _deploy_server_update(include_frontend: bool) -> None:
             _write_remote_frontend_hash(client, cfg, compute_frontend_src_hash())
 
         print(f"\n🔄 إعادة تشغيل محرك البوتات ({cfg.engine_service_name}) ثم خادم الـ API ({cfg.service_name})...")
-        restart_service_and_wait(client, cfg, include_engine=True)
+        restart_ok = restart_service_and_wait(client, cfg, include_engine=True)
+        if not restart_ok:
+            print("\n" + "!" * 65)
+            print("❌ فشل إقلاع المحرك/الـ API بعد الرفع — لن يُعلن النجاح. الملفات مرفوعة لكن الخدمات لم تعمل.")
+            print("   قائمة البوتات محفوظة في auto_resume.json ولن تضيع. شغّل الخدمات يدوياً:")
+            print("   systemctl start sultan-engine.service && systemctl start sultan-bot.service")
+            print("!" * 65)
+            sys.exit(1)
 
         fallback = "/api/internal/gradual-start" if include_frontend else "/api/internal/resume-all-from-db"
         _report_gradual_resume_estimate(client, cfg, saved_count, fallback_endpoint=fallback)

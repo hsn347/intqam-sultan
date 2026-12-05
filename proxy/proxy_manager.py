@@ -923,6 +923,148 @@ def unbind_castle(email: str) -> Dict[str, Any]:
     return {"ok": True, "moved": 1, "emails": [clean_email]}
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# الإخلاء التلقائي للبروكسيات المعطّلة (Auto-Drain)
+# يُستدعى من البوت فقط بعد استنفاد محاولتي إعادة الاتصال بسبب عطل البروكسي نفسه
+# (فشل مصادقة/اتصال النفق أو تأخر النفق أكثر من 3000ms في المحاولتين).
+# الإخلاء دائم ولا يُعاد البروكسي إلا يدوياً عبر restore_proxy.
+# ══════════════════════════════════════════════════════════════════════════════
+
+AUTO_DRAIN_MIN_REMAINING = 3     # أقل عدد بروكسيات نشطة يجب أن يبقى بعد الإخلاء التلقائي
+AUTO_DRAIN_MAX_PER_HOUR = 2      # أقصى عدد إخلاءات تلقائية خلال ساعة (حماية من عطل شبكة عام)
+_AUTO_DRAIN_LOG_KEY = "auto_drained_proxy_log"
+_auto_drain_lock = threading.Lock()
+
+
+def get_auto_drain_log() -> List[Dict[str, Any]]:
+    """سجل الإخلاءات التلقائية المحفوظ في SQLite: [{ip, reason, castle, ts}] (آخر 50 إدخالاً)."""
+    try:
+        from core.database import get_system_setting
+        raw = get_system_setting(_AUTO_DRAIN_LOG_KEY, default="[]")
+        parsed = json.loads(raw) if raw else []
+        if isinstance(parsed, list):
+            return [e for e in parsed if isinstance(e, dict)]
+    except Exception as e:
+        log.warning(f"[ProxyMgr] تعذرت قراءة سجل الإخلاء التلقائي: {e}")
+    return []
+
+
+def _append_auto_drain_log(ip: str, reason: str, castle: str) -> None:
+    """إضافة إدخال لسجل الإخلاء التلقائي (السبب والوقت) في SQLite."""
+    try:
+        from core.database import set_system_setting
+        entries = get_auto_drain_log()
+        entries.append({"ip": ip, "reason": str(reason or "")[:300], "castle": castle, "ts": int(time.time())})
+        set_system_setting(_AUTO_DRAIN_LOG_KEY, json.dumps(entries[-50:], ensure_ascii=False))
+    except Exception as e:
+        log.warning(f"[ProxyMgr] تعذر حفظ سجل الإخلاء التلقائي: {e}")
+
+
+def auto_drain_failed_proxy(failed_ip: str, castle: str, reason: str) -> Dict[str, Any]:
+    """
+    إخلاء بروكسي معطّل تلقائياً (دائم) مع حماية من الإخلاء الجماعي:
+      - يُحجب الإخلاء إذا بقي أقل من AUTO_DRAIN_MIN_REMAINING بروكسيات نشطة بعده.
+      - يُحجب إذا حدث AUTO_DRAIN_MAX_PER_HOUR إخلاءات تلقائية خلال آخر ساعة.
+    يعيد {"ok": bool, "status": drained|already_drained|blocked_min|blocked_rate|not_in_pool|failed}.
+    """
+    with _auto_drain_lock:
+        with _manager_lock:
+            active = get_active_proxies()
+            pool_ips = {_proxy_ip(p) for p in active if _format_proxy_url(p)}
+            drained = _get_drained_ips_locked()
+
+        if failed_ip not in pool_ips:
+            return {"ok": False, "status": "not_in_pool"}
+        if failed_ip in drained:
+            return {"ok": True, "status": "already_drained"}
+
+        remaining = len(pool_ips - drained - {failed_ip})
+        if remaining < AUTO_DRAIN_MIN_REMAINING:
+            log.warning(
+                f"[ProxyMgr] ⚠️ [إخلاء تلقائي محجوب] البروكسي {failed_ip} معطّل ({reason}) لكن سيبقى {remaining} "
+                f"بروكسي نشط فقط (الحد الأدنى {AUTO_DRAIN_MIN_REMAINING}) — يلزم تدخل يدوي."
+            )
+            return {"ok": False, "status": "blocked_min"}
+
+        now = time.time()
+        recent = [e for e in get_auto_drain_log() if now - float(e.get("ts", 0) or 0) < 3600]
+        if len(recent) >= AUTO_DRAIN_MAX_PER_HOUR:
+            log.warning(
+                f"[ProxyMgr] ⚠️ [إخلاء تلقائي محجوب] البروكسي {failed_ip} معطّل ({reason}) لكن تم إخلاء "
+                f"{len(recent)} بروكسي تلقائياً خلال الساعة الأخيرة (الحد {AUTO_DRAIN_MAX_PER_HOUR}) — "
+                "اشتباه بعطل عام في الشبكة/المزود، يلزم تدخل يدوي."
+            )
+            return {"ok": False, "status": "blocked_rate"}
+
+        res = drain_proxies(proxy_ips=[failed_ip])
+        if not res.get("ok"):
+            log.warning(f"[ProxyMgr] ⚠️ فشل الإخلاء التلقائي للبروكسي {failed_ip}: {res.get('msg')}")
+            return {"ok": False, "status": "failed", "msg": res.get("msg")}
+
+        _append_auto_drain_log(failed_ip, reason, castle)
+        log.warning(
+            f"[ProxyMgr] 🚧 [إخلاء تلقائي] تم إخلاء البروكسي {failed_ip} نهائياً (السبب: {reason} | القلعة: {castle}) "
+            f"— نقل {res.get('moved', 0)} قلعة. لا يعود إلا يدوياً."
+        )
+        return {"ok": True, "status": "drained", "moved": res.get("moved", 0)}
+
+
+def _move_castle_off_ip(email: str, failed_ip: str, user_id: Optional[str] = None) -> str:
+    """
+    يضمن أن القلعة لم تعد على البروكسي المعطّل: إن لم ينقلها الإخلاء (حُجب أو غير مسجلة في DB)
+    تُنقل لأقل بروكسي نشط حمولة (Anti-Affinity) غير المعطّل. يعيد IP البروكسي الجديد أو "" عند التعذر.
+    """
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return ""
+
+    current_ip = get_proxy_ip_for_email(clean_email)
+    if current_ip and current_ip != failed_ip:
+        return current_ip
+
+    from core.database import (
+        get_all_castle_proxy_counts,
+        get_user_proxy_counts,
+        set_castles_proxy_index_bulk,
+    )
+    with _manager_lock:
+        active = get_active_proxies()
+        total = len(active)
+        drained = _get_drained_ips_locked()
+        candidates = [
+            i for i in range(total)
+            if _format_proxy_url(active[i])
+            and _proxy_ip(active[i]) not in drained
+            and _proxy_ip(active[i]) != failed_ip
+        ]
+        if not candidates:
+            return ""
+        counts = get_all_castle_proxy_counts(total)
+        uid = (user_id or _resolve_user_id_for_email(clean_email) or "").strip()
+        u_cnt = get_user_proxy_counts(uid, total) if uid else {}
+        dst = min(candidates, key=lambda i: (u_cnt.get(i, 0), counts.get(i, 0)))
+        set_castles_proxy_index_bulk([clean_email], dst)
+        _bind_emails_locked([clean_email], _format_proxy_url(active[dst]) or "")
+        new_ip = _proxy_ip(active[dst])
+    log.info(f"[ProxyMgr] 🔀 [تلقائي] نقل القلعة {clean_email} من البروكسي المعطّل {failed_ip} إلى {new_ip}.")
+    return new_ip
+
+
+def handle_proxy_failure(email: str, failed_proxy_url: str, reason: str, user_id: Optional[str] = None) -> Dict[str, Any]:
+    """
+    معالجة عطل بروكسي قلعة (بعد استنفاد محاولتي إعادة الاتصال):
+      1. إخلاء البروكسي المعطّل تلقائياً (مع حماية الحد الأدنى والمعدل).
+      2. نقل القلعة إلى بروكسي صالح بغض النظر عن نتيجة الإخلاء.
+    لا تُجري أي طلب شبكي (قراءة/كتابة SQLite وذاكرة فقط).
+    """
+    failed_ip = _url_ip(failed_proxy_url or "")
+    if not failed_ip:
+        return {"ok": False, "status": "no_proxy_ip", "new_ip": ""}
+    drain_res = auto_drain_failed_proxy(failed_ip, email, reason)
+    new_ip = _move_castle_off_ip(email, failed_ip, user_id=user_id)
+    return {"ok": bool(new_ip), "status": drain_res.get("status"), "failed_ip": failed_ip, "new_ip": new_ip}
+
+
 def unbind_user(user_id: str) -> Dict[str, Any]:
     """إزالة ارتباط كل قلاع مستخدم ليُعاد تخصيصها تلقائياً."""
     clean_uid = (user_id or "").strip()

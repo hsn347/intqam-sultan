@@ -26,6 +26,8 @@ from .proxy_manager import (
     drain_proxies,
     restore_proxy,
     get_drained_proxy_ips,
+    handle_proxy_failure,
+    get_auto_drain_log,
     unbind_castle,
     unbind_user,
     list_webshare_accounts,
@@ -58,6 +60,8 @@ __all__ = [
     "drain_proxies",
     "restore_proxy",
     "get_drained_proxy_ips",
+    "handle_proxy_failure",
+    "get_auto_drain_log",
     "unbind_castle",
     "unbind_user",
 ]

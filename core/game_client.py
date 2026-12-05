@@ -789,21 +789,29 @@ def sdk_login(email: str, password: str, device_id: str = None, proxy_url: str =
                 "error_msg": err_msg,
                 "raw": data
             }
-    except requests.exceptions.Timeout:
+    except requests.exceptions.Timeout as t_err:
         return {
             "success": False,
             "error_msg": "انتهت مهلة الاتصال بسيرفر المصادقة السحابي (Request Timeout)",
+            # مهلة اتصال النفق (ConnectTimeout) فقط تُعد عطلاً في البروكسي؛ مهلة القراءة قد تكون بطء السيرفر
+            "proxy_failure": bool(proxy_url) and isinstance(t_err, requests.exceptions.ConnectTimeout),
             "raw": None
         }
     except requests.exceptions.RequestException as req_err:
         err_text = str(req_err)
         if "Missing dependencies for SOCKS support" in err_text:
             msg = "مكتبة PySocks غير مثبتة لدعم بروكسي SOCKS5 (نفذ: pip install PySocks)"
+            is_proxy_failure = False
         else:
             msg = f"تعذر الوصول لخوادم المصادقة عبر الشبكة: {req_err}"
+            is_proxy_failure = bool(proxy_url) and (
+                isinstance(req_err, (requests.exceptions.ProxyError, requests.exceptions.ConnectionError))
+                or "SOCKS" in err_text
+            )
         return {
             "success": False,
             "error_msg": msg,
+            "proxy_failure": is_proxy_failure,
             "raw": None
         }
     except Exception as e:
@@ -921,6 +929,10 @@ class SessionCache:
 # 4. هياكل البيانات (Data Models)
 # ═════════════════════════════════════════════════════════════════════════════
 
+# حد بطء نفق SOCKS5 (بالمليثانية) الذي يُعد عطلاً إذا تكرر مع فشل محاولتي إعادة الاتصال المتتاليتين
+PROXY_SLOW_TUNNEL_MS = 3000
+
+
 @dataclass
 class AccountSession:
     email:              str
@@ -931,6 +943,8 @@ class AccountSession:
     seal_reason:        str = ""
     is_password_error:  bool = False
     auth_error_msg:     str = ""
+    proxy_failure_msg:  str = ""   # عطل نفق البروكسي (فشل اتصال/مصادقة SOCKS5 أو تأخر > PROXY_SLOW_TUNNEL_MS)
+    proxy_connect_ms:   int = 0
 
 @dataclass
 class GateCredentials:
@@ -1057,6 +1071,10 @@ class RosClient:
         self.error_code: Optional[int] = None
         self.error_msg: str = ""
 
+        # عطل نفق البروكسي في آخر محاولة (يُقرأ من bot_manager لقرار الإخلاء التلقائي)
+        self.proxy_failure_msg: str = ""
+        self.proxy_connect_ms: int = 0
+
         if not device_profile:
             self.device_profile = prof
         else:
@@ -1081,6 +1099,8 @@ class RosClient:
 
         for attempt in range(1, max_retries + 1):
             s = None
+            tunnel_ok = False
+            self.proxy_failure_msg = ""
             try:
                 model_val    = self.device_profile.get("model", DEFAULT_MODEL)
                 os_ver_val   = self.device_profile.get("osVersion", DEFAULT_OS_VER)
@@ -1095,13 +1115,16 @@ class RosClient:
                 if self.proxy_url:
                     from python_socks.sync import Proxy
                     proxy = Proxy.from_url(self.proxy_url)
+                    _t_tunnel = time.time()
                     s = proxy.connect(dest_host=LOGIN_SERVER[0], dest_port=LOGIN_SERVER[1], timeout=15)
+                    self.proxy_connect_ms = int((time.time() - _t_tunnel) * 1000)
                 else:
                     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                     s.settimeout(15)
                     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                     s.connect(LOGIN_SERVER)
 
+                tunnel_ok = True
                 buf = b""
 
                 def recv_line() -> str:
@@ -1305,6 +1328,9 @@ class RosClient:
                         s.close()
                     except Exception:
                         pass
+                if self.proxy_url and not tunnel_ok:
+                    # فشل أثناء إنشاء نفق SOCKS5 نفسه (قبل أي تواصل مع سيرفر اللعبة) = عطل بروكسي
+                    self.proxy_failure_msg = f"{type(e).__name__}: {e}"
                 if attempt < max_retries:
                     time.sleep(1.0)
                 else:
@@ -1500,6 +1526,18 @@ async def async_login(account: AccountSession, proxy_url: Optional[str] = None) 
         )
         ok = client.login(max_retries=2)
         if not ok or not client.gate_info:
+            # نقل مؤشرات عطل البروكسي: فشل نفق صريح، أو نفق بطيء (> PROXY_SLOW_TUNNEL_MS) مع فشل لا يعود لحساب/حظر/صيانة
+            account.proxy_connect_ms = int(getattr(client, "proxy_connect_ms", 0) or 0)
+            account.proxy_failure_msg = getattr(client, "proxy_failure_msg", "") or ""
+            _non_proxy_cause = (
+                client.is_sealed or client.is_password_error or client.is_auth_error
+                or client.is_maintenance or client.is_version_error or client.is_account_deleted
+            )
+            if (
+                not account.proxy_failure_msg and effective_proxy and not _non_proxy_cause
+                and account.proxy_connect_ms > PROXY_SLOW_TUNNEL_MS
+            ):
+                account.proxy_failure_msg = f"نفق بطيء ({account.proxy_connect_ms}ms > {PROXY_SLOW_TUNNEL_MS}ms)"
             if client.is_sealed:
                 account.is_sealed = True
                 account.seal_reason = client.seal_reason
@@ -1540,6 +1578,8 @@ class GameConnection:
         ok_proxy, effective_proxy = _resolve_effective_proxy(account.email or account.user_id, proxy_url)
         self._proxy_resolution_failed: bool = not ok_proxy
         self.proxy_url: Optional[str] = effective_proxy
+        self.proxy_failure_msg: str = ""
+        self.proxy_connect_ms: int = 0
         self.active_connection_info: Dict[str, Any] = {}
         self._reader: Optional[asyncio.StreamReader] = None
         self._writer: Optional[asyncio.StreamWriter] = None
@@ -1690,10 +1730,12 @@ class GameConnection:
             if self.proxy_url:
                 from python_socks.async_.asyncio import Proxy
                 proxy = Proxy.from_url(self.proxy_url)
+                _t_tunnel = time.time()
                 sock = await asyncio.wait_for(
                     proxy.connect(dest_host=ip, dest_port=port),
                     timeout=15
                 )
+                self.proxy_connect_ms = int((time.time() - _t_tunnel) * 1000)
                 self._reader, self._writer = await asyncio.open_connection(sock=sock)
                 log.info(f"[{self.account.email}] [Gate] ✓ متصل بأمان عبر SOCKS5 باتجاه {ip}:{port}")
             else:
@@ -1703,6 +1745,7 @@ class GameConnection:
                 )
         except Exception as e:
             if self.proxy_url:
+                self.proxy_failure_msg = f"{type(e).__name__}: {e}"
                 log.error(f"[{self.account.email}] [Gate] 🛑 فشل الاتصال عبر البروكسي وتم إيقاف المحاولة لمنع تسريب الـ IP: {e}")
             else:
                 log.error(f"[{self.account.email}] فشل الاتصال بالبوابة ({ip}:{port}): {e}")

@@ -591,6 +591,7 @@ class TrainTask(BaseTask):
         # 2. سعة التدريب القصوى للمبنى (canTrain) وفق خوارزمية اللعبة الرسمية (armyLogic.getMaxTrainCount)
         # خيام الجيش (Military Tents - bid: 205): المستوى الأساسي من build205 + نجوم الهيبة من buildstar205
         tent_cap = 0
+        tent_entries: List[str] = []
         blist = city_ctrl.get("blist", [])
         if isinstance(blist, list):
             for b in blist:
@@ -603,6 +604,7 @@ class TrainTask(BaseTask):
                     base = _TENT_BASE_CAPACITIES.get(lv, 160 if lv >= 30 else 20)
                     star = _TENT_STAR_CAPACITIES.get(slv, 0)
                     tent_cap += (base + star)
+                    tent_entries.append(f"lv{lv}/star{slv}/state{binfo.get('state', 0)}={base + star}")
 
         # مهارات ومواهب الأمير (Lord Skills) للتدريب الفردي (buffType 44) من skill.lua
         lord_skills = self.get_ctrl("lordSkillCtrl")
@@ -681,6 +683,9 @@ class TrainTask(BaseTask):
         final_count = min(can_train, res_train)
         has_enough_res = (res_train >= 1)
 
+        # بصمة مدخلات السعة: تُبطل السقف المتعلَّم تلقائياً عند تغيّر أي مدخل (خيمة/مهارة/بافات/سمات)
+        sig = f"{base_count}|{','.join(tent_entries)}|{skill_add}|{buff_add}|{int(attr_bonus)}|{tool_add}"
+
         return {
             "armyid": armyid,
             "bid": str(bid),
@@ -689,6 +694,11 @@ class TrainTask(BaseTask):
             "final_armycount": max(1, final_count) if has_enough_res else 0,
             "has_enough_resources": has_enough_res,
             "missing_resources": missing_res,
+            "sig": sig,
+            "breakdown": (
+                f"أساس={base_count} + خيام={tent_cap} [{'; '.join(tent_entries) or 'لا توجد'}] "
+                f"+ مهارات={skill_add} + بافات={buff_add} + سمات={int(attr_bonus)} + أدوات={tool_add}"
+            ),
         }
 
     async def _harvest_all_ready_barracks(self, now_ts: int) -> List[Dict[str, Any]]:
@@ -784,12 +794,33 @@ class TrainTask(BaseTask):
 
         return harvested
 
-    async def _train_adaptive(self, bid: str, armyid: int, initial_count: int) -> Tuple[bool, int, str]:
+    def _learned_cap_for(self, sig: str) -> Optional[int]:
+        """السقف المتعلَّم من رفض 4004 لهذه البصمة من مدخلات السعة (محفوظ على الاتصال، ينتهي بتغير أي مدخل)."""
+        store = getattr(self.conn, "_train_learned_cap", None)
+        if isinstance(store, dict) and sig and store.get("sig") == sig:
+            try:
+                return max(1, int(store.get("cap")))
+            except (TypeError, ValueError):
+                return None
+        return None
+
+    def _remember_cap(self, sig: str, cap: int) -> None:
+        if sig and cap > 0:
+            setattr(self.conn, "_train_learned_cap", {"sig": sig, "cap": int(cap)})
+
+    async def _train_adaptive(
+        self,
+        bid: str,
+        armyid: int,
+        initial_count: int,
+        calc: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, int, str]:
         """
         إرسال طلب بدء التدريب مع حماية الاتصال والسعة والتحديث الفوري للذاكرة الحية:
           - فحص اتصال فوري وإلغاء فوري عند الانقطاع أو انعدام السعة.
           - عند النجاح: مزامنة فورية للذاكرة الحية.
-          - في حال الخطأ 4004 (تجاوز السعة القصوى) ينخفض بنسبة 15% ويعيد المحاولة (حد أقصى مرتين).
+          - في حال الخطأ 4004 (تجاوز السعة القصوى): محاولة إضافية واحدة فقط بالعدد المخفض، ثم حفظ العدد المقبول
+            كسقف متعلَّم لكامل القلعة لكي لا تتكرر الطلبات المرفوضة مع بقية الثكنات أو الدورات القادمة.
           - في حال الخطأ 4002 أو 4001 أو 4003 أو timeout: إلغاء فوري بدون تكرار لمنع رفض 4002.
         """
         if not self.conn or not getattr(self.conn, "is_connected", False):
@@ -799,9 +830,10 @@ class TrainTask(BaseTask):
         if initial_count <= 0:
             return False, 0, "السعة القصوى المتاحة 0"
 
+        sig = str((calc or {}).get("sig") or "")
         curr_count = initial_count
         attempts = 0
-        max_attempts = 3
+        max_attempts = 2  # الطلب الأول + محاولة واحدة مخفضة فقط عند 4004
         last_err = ""
 
         while curr_count >= 1 and attempts < max_attempts:
@@ -835,6 +867,10 @@ class TrainTask(BaseTask):
                 )
                 # مزامنة فورية لطابور التدريب بالمدة الحقيقية الواردة من السيرفر
                 sync_training_queue_in_memory(self.conn, bid, armyid, curr_count, retdata)
+                # نجاح بعد رفض 4004: العدد المقبول هو السقف المؤكد لهذه البصمة — يُحفظ لكامل القلعة
+                if attempts > 1 and sig:
+                    self._remember_cap(sig, curr_count)
+                    self.log(f"💾 تم حفظ سقف التدريب المؤكد من السيرفر: {curr_count} لكل ثكنة (لن تُرسل أعداد أكبر منه ما لم تتغير مدخلات السعة).")
                 return True, curr_count, "0"
 
             elif err == "4002":
@@ -846,11 +882,22 @@ class TrainTask(BaseTask):
                 return False, 0, f"رتبة الجندي غير مفتوحة أو غير مطابقة للثكنة (كود {err})"
 
             elif err == "4004":
+                # رفض 4004 (Err_ARMYCOUNT_OVER): تشخيص موجز لمكوّنات السعة ثم محاولة واحدة مخفضة فقط
+                self._rejections_4004 = getattr(self, "_rejections_4004", 0) + 1
+                if calc and calc.get("breakdown"):
+                    self.log(
+                        f"🔬 [تشخيص 4004] المرسَل={curr_count} | مكوّنات السعة المحسوبة: {calc['breakdown']} "
+                        f"| قلعة Lv.{self.castle_level}"
+                    )
+                if attempts >= max_attempts:
+                    if sig:
+                        self._remember_cap(sig, max(1, int(curr_count * 0.85)))
+                    return False, 0, f"تجاوز السعة القصوى المتاحة (كود {err})"
                 step = max(5, int(curr_count * 0.15))
                 curr_count = max(0, curr_count - step)
                 if curr_count <= 0:
                     return False, 0, f"تجاوز السعة القصوى المتاحة (كود {err})"
-                self.log(f"⚠️ تجاوز طاقة السيرفر (كود {err})، إعادة المحاولة بالعدد المخفض: {curr_count}...")
+                self.log(f"⚠️ تجاوز طاقة السيرفر (كود {err})، محاولة واحدة بالعدد المخفض: {curr_count}...")
 
             elif err == "timeout":
                 if not self.conn or not getattr(self.conn, "is_connected", False):
@@ -889,6 +936,7 @@ class TrainTask(BaseTask):
         trained_summary: List[Dict[str, Any]] = []
         busy_summary: List[Dict[str, Any]] = []
         res_ceiling: Dict[str, float] = {}
+        self._rejections_4004 = 0
 
         for t_key in self.selected_types:
             if not self.conn or not getattr(self.conn, "is_connected", False):
@@ -950,8 +998,19 @@ class TrainTask(BaseTask):
                 self.log(f"⚠️ العدد المحسوب لتدريب {b_name} هو 0، تم التخطي (0-Network).")
                 continue
 
+            # السقف المتعلَّم من رفض سابق (4004) لنفس مدخلات السعة: لا نُرسل أكبر منه أبداً
+            learned_cap = self._learned_cap_for(str(calc.get("sig") or ""))
+            if learned_cap is not None and initial_count > learned_cap:
+                self.log(f"🛡️ تحديد العدد من {initial_count} إلى {learned_cap} (السقف المؤكد من السيرفر سابقاً — لا طلبات مرفوضة).")
+                initial_count = learned_cap
+
+            # حد أقصى للرفض في الدورة الواحدة: لحماية الحساب من أي نمط شاذ
+            if getattr(self, "_rejections_4004", 0) >= 2:
+                self.log("🛑 تم إيقاف بقية الثكنات في هذه الدورة بعد رفضين (4004) لحماية القلعة.")
+                break
+
             self.log(f"🚀 بدء تدريب {b_icon} [{b_name}] (مستوى {effective_tier}) | المستهدف: {initial_count} وحدة...")
-            success, actual_count, err_reason = await self._train_adaptive(bid, armyid, initial_count)
+            success, actual_count, err_reason = await self._train_adaptive(bid, armyid, initial_count, calc)
 
             if success:
                 # تحديث السقف المحلي للموارد المنفقة (قراءة فقط — دون تعديل init_data)

@@ -1184,6 +1184,18 @@ TECH_GROUP_MARCH_PERCENT: Dict[int, Dict[str, Any]] = {
     24324: {"buff_type": 95, "levels": {1: 20, 2: 40, 3: 60, 4: 80, 5: 100}},
 }
 
+# ساحات تفعيل أبحاث النسبة المئوية حسب buff_type (حقل battle في technology.lua):
+# 77 حرب الهرم -> [3]، 73 حرب الفتح -> [2]، 95 حرب الأساطير -> [7, 8].
+# technologyAuxiliary:isTechActive لا يفعّلها إلا إذا كانت ساحة اللاعب ضمن القائمة،
+# ولا تتضمن أيٌّ منها CUR_KINGDOM(1)، فتكون techGroupAdd = 0 في المملكة العادية.
+CUR_KINGDOM_BATTLE_GROUND = 1
+TECH_GROUP_BATTLE_GROUNDS: Dict[int, Tuple[int, ...]] = {77: (3,), 73: (2,), 95: (7, 8)}
+
+
+def _is_tech_group_battle_active(buff_type: int, battle_ground: int = CUR_KINGDOM_BATTLE_GROUND) -> bool:
+    """هل بحث النسبة المئوية (73/77/95) مفعّل في ساحة اللاعب الحالية؟ (technologyAuxiliary:isTechActive)."""
+    return battle_ground in TECH_GROUP_BATTLE_GROUNDS.get(buff_type, ())
+
 # جدول سعة المسيرة الإضافية للأبطال حسب الندرة والمستوى (hero_level_config.lua: rarity 1..5, level 1..120)
 HERO_RARE_LEVEL_MARCH_ADD: Dict[int, Dict[int, int]] = {
     1: {
@@ -7659,7 +7671,7 @@ class BaseTask(ABC):
                         val = int(pw / cardinal)
                         tech_add += val
                         tech_details.append({"tech_id": tid, "level": tlv, "buff_type": bt, "power": val})
-                    elif bt in (73, 77, 95):
+                    elif bt in (73, 77, 95) and _is_tech_group_battle_active(bt):
                         val_pct = pw / 1000.0
                         tech_group_multiplier += val_pct
                         tech_group_details.append({"tech_id": tid, "level": tlv, "buff_type": bt, "multiplier": val_pct})
@@ -7670,7 +7682,7 @@ class BaseTask(ABC):
                         val = int(pw / cardinal)
                         tech_add += val
                         tech_details.append({"tech_id": tid, "level": tlv, "buff_type": bt, "power": val})
-                    elif bt in (73, 77, 95):
+                    elif bt in (73, 77, 95) and _is_tech_group_battle_active(bt):
                         val_pct = pw / 1000.0
                         tech_group_multiplier += val_pct
                         tech_group_details.append({"tech_id": tid, "level": tlv, "buff_type": bt, "multiplier": val_pct})
@@ -7681,7 +7693,7 @@ class BaseTask(ABC):
                         tech_details.append({"tech_id": tid, "level": tlv, "buff_type": 43, "power": val})
                 elif tid in TECH_GROUP_MARCH_PERCENT:
                     tg_info = TECH_GROUP_MARCH_PERCENT[tid]
-                    pw = tg_info["levels"].get(tlv, 0)
+                    pw = tg_info["levels"].get(tlv, 0) if _is_tech_group_battle_active(tg_info["buff_type"]) else 0
                     if pw > 0:
                         val_pct = pw / 1000.0
                         tech_group_multiplier += val_pct

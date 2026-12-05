@@ -11,7 +11,7 @@
     python tasks/march_capacity.py --email beetoo1@hotmail.com --heroes 1710,1711
 
     python tasks/march_capacity.py --email LUCIFER@g4.coom -p YOUR_PASSWORD
-    python tasks/march_capacity.py --email LUCIFER@g4.coom --arena
+    python tasks/march_capacity.py --email ghss8@gmail.com --arena
     python tasks/march_capacity.py --email LUCIFER@g4.coom --json
     python tasks/march_capacity.py --file lucifer_live_memory.json
 """
@@ -138,6 +138,15 @@ TECH_MARCH_PCT = {
     2432002: 0.04, 2432003: 0.06, 2432004: 0.08, 2432005: 0.1, 2432401: 0.02, 2432402: 0.04,
     2432403: 0.06, 2432404: 0.08, 2432405: 0.1,
 }
+
+# ساحة اللاعب الحالية في المملكة العادية (gPlayerBattleGround.CUR_KINGDOM في mapDef.lua:822).
+CUR_KINGDOM_BATTLE_GROUND = 1
+
+# الساحات المفعّلة لكل بحث نسبة مئوية (حقل battle في technology.lua).
+# technologyAuxiliary:isTechActive لا يفعّل البحث إلا إذا طابقت ساحة اللاعب إحدى قيم battle:
+#   24319 حرب الهرم -> [3]، 24320 حرب الفتح -> [2]، 24324 حرب الأساطير -> [7, 8]
+# ولا يتضمن أيٌّ منها CUR_KINGDOM(1)، فتكون techGroupAdd = 0 في المملكة العادية.
+TECH_MARCH_PCT_BATTLE: Dict[int, Tuple[int, ...]] = {24319: (3,), 24320: (2,), 24324: (7, 8)}
 
 BUFF_MARCH = {
     4006: (19, 100), 4506: (19, 100), 4569: (19, 100), 4570: (19, 150), 5010: (19, 250), 5044: (19, 350),
@@ -373,11 +382,16 @@ def _calc_drill_grounds_base(live_memory: Dict[str, Any]) -> int:
     return base
 
 
-def _calc_technology_bonus(live_memory: Dict[str, Any]) -> Tuple[int, float]:
+def _calc_technology_bonus(
+    live_memory: Dict[str, Any],
+    battle_ground: int = CUR_KINGDOM_BATTLE_GROUND,
+) -> Tuple[int, float]:
     """
     يرجع (tech_add, tech_group_pct) مطابقاً لـ technologyCtrl:getTechnologyPower:
       - tech_add: SINGLE_TROOP_STRENGTH (43)
       - tech_group_pct: CONQUEST_WAR (73) + PYRAMID (77) + LEGEND (95)
+        تُحتسب فقط إذا كانت ساحة اللاعب ضمن battle البحث (technologyAuxiliary:isTechActive)،
+        وهي صفر في المملكة العادية (battle_ground = CUR_KINGDOM).
     """
     tech_ctrl = live_memory.get("technologyCtrl") or {}
     tech_add = 0
@@ -392,7 +406,7 @@ def _calc_technology_bonus(live_memory: Dict[str, Any]) -> Tuple[int, float]:
         full_id = tid_base * 100 + lv
         if full_id in TECH_MARCH_FLAT:
             tech_add += TECH_MARCH_FLAT[full_id]
-        if full_id in TECH_MARCH_PCT:
+        if full_id in TECH_MARCH_PCT and battle_ground in TECH_MARCH_PCT_BATTLE.get(tid_base, ()):
             tech_group_pct += TECH_MARCH_PCT[full_id]
     return int(tech_add), tech_group_pct
 
@@ -624,6 +638,9 @@ HERO_STATE_NORMAL = 1
 HERO_STATE_DEAD = 2
 HERO_STATE_CAPTURED = 3
 HERO_SKILL_ACTIVE_BATTLE = 2
+# constant.lua: HERO_PALACE_UNLOCK_STAR_LEVEL = 54
+# heroCtrl:getHeroPalaceBuff يرجع 0 إذا SoraDGetBuildStarLv() (نجوم القلعة 101) أقل من هذا الحد.
+HERO_PALACE_UNLOCK_STAR_LEVEL = 54
 
 def _get_hero_list_map(live_memory: Dict[str, Any]) -> Dict[int, Dict[str, Any]]:
     """استخراج خريطة الأبطال المملوكين {hero_id: hero_info} من heroSysCtrl.heroList."""
@@ -691,6 +708,9 @@ def calculate_heroes_march_add(
     """
     heroes_map = _get_hero_list_map(live_memory)
     owned_ids = set(heroes_map.keys())
+    # قصر الأبطال مقفل إذا كانت نجوم القلعة أقل من HERO_PALACE_UNLOCK_STAR_LEVEL (heroCtrl:getHeroPalaceBuff)
+    _castle_lv, castle_star = _get_building_level(live_memory, BUILD_ID_CASTLE)
+    palace_ids = owned_ids if castle_star >= HERO_PALACE_UNLOCK_STAR_LEVEL else set()
     per_hero: List[Dict[str, Any]] = []
     total_hero_add = 0
 
@@ -736,7 +756,7 @@ def calculate_heroes_march_add(
             continue
 
         level_add = HERO_LEVEL_MARCH_ADD.get(rarity, {}).get(level, 0)
-        skill_add_palace, _awake_add_palace, _stunt_add_palace, mastery_add_palace = _get_hero_palace_buff(hid, owned_ids)
+        skill_add_palace, _awake_add_palace, _stunt_add_palace, mastery_add_palace = _get_hero_palace_buff(hid, palace_ids)
 
         skill_val = 0.0
         skill_list = hinfo.get("skillList") or {}
@@ -787,7 +807,7 @@ def calculate_heroes_march_add(
             inher = _get_inherit_attr_by_level(level)
             main_rarity = HERO_RARITY.get(main_id, 0)
             special_awake_add = inher[5] if (inher and main_rarity >= 4) else 0
-            _sk, _aw, _st, mastery_add_palace = _get_hero_palace_buff(lie_id, owned_ids)
+            _sk, _aw, _st, mastery_add_palace = _get_hero_palace_buff(lie_id, palace_ids)
             adv = hinfo.get("advancedSkill")
             if isinstance(adv, dict) and adv.get("skillID"):
                 adv_sid = _to_int(adv.get("skillID"))

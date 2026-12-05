@@ -40,6 +40,7 @@ from core.game_client import (
     async_login,
     ERROR_CODES,
     ConcurrentLoginError,
+    PROXY_SLOW_TUNNEL_MS,
 )
 from tasks import BaseTask, TaskResult, ConnectionCircuitBreakerError
 import core.bot_cycle as _bot_cycle_mod
@@ -158,6 +159,9 @@ class CastleBot:
         self.next_run_time: Optional[str] = None
         self.last_kick_reason: str = ""
         self.reconnect_attempt: int = 0
+        # عطل البروكسي: سبب آخر محاولة اتصال فاشلة + عدد المحاولات المتتالية المعطوبة (لقرار الإخلاء التلقائي)
+        self._proxy_fail_reason: str = ""
+        self._proxy_fail_streak: int = 0
 
     @property
     def short_name(self) -> str:
@@ -216,6 +220,7 @@ class CastleBot:
     async def connect(self) -> bool:
         """تحميل الجلسة والمصادقة والاتصال بمقبس البوابة الرسمي عبر البروكسي أو مباشر وفق إعدادات الشبكة."""
         self._set_state("starting", "جاري قراءة الجلسة والمصادقة...")
+        self._proxy_fail_reason = ""
 
         # حسم البروكسي المعتمد للقلعة مرة واحدة لهذه الجلسة مع تطبيق حظر التسريب الصارم
         effective_proxy_arg: str = ""
@@ -294,6 +299,8 @@ class CastleBot:
 
                     msg = f"فشلت مصادقة الحساب: {auth_res.get('error_msg')} (كود: {auth_res.get('error_code')})"
                     self.log(f"[-] {msg}")
+                    if auth_res.get("proxy_failure"):
+                        self._proxy_fail_reason = str(auth_res.get("error_msg") or "proxy failure")[:200]
                     self._set_state("error", msg)
                     return False
             else:
@@ -341,6 +348,7 @@ class CastleBot:
                 self._set_state("sealed", msg)
                 return False
 
+            self._proxy_fail_reason = str(getattr(self.account, "proxy_failure_msg", "") or "")[:200]
             msg = "فشلت المصادقة مع خادم تسجيل الدخول (Login Handshake Failed)"
             self.log(f"[-] {msg}")
             self._set_state("disconnected", msg)
@@ -374,6 +382,10 @@ class CastleBot:
         if not ok:
             if getattr(self.conn, "is_other_device", False):
                 return False
+            _gate_ms = int(getattr(self.conn, "proxy_connect_ms", 0) or 0)
+            self._proxy_fail_reason = str(getattr(self.conn, "proxy_failure_msg", "") or "")[:200]
+            if not self._proxy_fail_reason and effective_proxy_arg and _gate_ms > PROXY_SLOW_TUNNEL_MS:
+                self._proxy_fail_reason = f"نفق بطيء ({_gate_ms}ms > {PROXY_SLOW_TUNNEL_MS}ms)"
             msg = "فشلت مصافحة خادم البوابة (Gate Handshake Failed)"
             self.log(f"[-] {msg}")
             self._set_state("disconnected", msg)
@@ -466,7 +478,12 @@ class CastleBot:
                             continue
 
                         self.reconnect_attempt += 1
+                        # عطل البروكسي نفسه: يُحتسب فقط إذا كانت المحاولات المتتالية كلها معطوبة بسببه
+                        self._proxy_fail_streak = self._proxy_fail_streak + 1 if self._proxy_fail_reason else 0
                         if self.reconnect_attempt >= max_reconnect:
+                            if self._proxy_fail_streak >= max_reconnect:
+                                await self._handle_proxy_failure_and_wait()
+                                continue
                             self.log(f"🛑 تم استنفاد الحد الأقصى لمحاولات إعادة الاتصال ({max_reconnect}). إيقاف البوت لحماية الحساب.")
                             self._set_state("error", "فشل الاتصال بعد محاولتين")
                             break
@@ -477,6 +494,7 @@ class CastleBot:
                         continue
 
                     self.reconnect_attempt = 0
+                    self._proxy_fail_streak = 0
 
                 # 2. تنفيذ المهام النشطة
                 try:
@@ -594,6 +612,52 @@ class CastleBot:
         finally:
             # تنظيف حتمي لا يفشل أبداً حتى عند مقاطعة الكود
             await self.stop()
+
+    async def _handle_proxy_failure_and_wait(self):
+        """
+        عطل بروكسي القلعة بعد استنفاد محاولتي إعادة الاتصال:
+          1. إخلاء البروكسي المعطّل تلقائياً (دائم، بحماية الحد الأدنى/المعدل) ونقل القلعة لبروكسي صالح.
+          2. اعتبار الدورة منتهية والانتظار للدورة القادمة (نفس مهلة الدورة العادية) دون إيقاف البوت.
+        لا تُجري أي طلب شبكي إضافي.
+        """
+        reason = self._proxy_fail_reason or "عطل بروكسي"
+        failed_url = getattr(self, "_last_proxy_url", None) or ""
+        self.reconnect_attempt = 0
+        self._proxy_fail_streak = 0
+        self.log(f"🚧 [عطل بروكسي] فشل الاتصال عبر البروكسي في المحاولتين ({reason}) — إخلاء البروكسي ونقل القلعة لبروكسي صالح.")
+        new_ip = ""
+        try:
+            from proxy import handle_proxy_failure
+            res = await asyncio.to_thread(
+                handle_proxy_failure, self.email, failed_url, reason, self.user_id or None
+            )
+            new_ip = str(res.get("new_ip") or "")
+            self.log(
+                f"🚧 [عطل بروكسي] نتيجة الإخلاء: {res.get('status')} | البروكسي الجديد: {new_ip or 'لم يُخصص بعد'}"
+            )
+        except Exception as e:
+            self.log(f"⚠️ [عطل بروكسي] تعذرت معالجة العطل: {e}")
+
+        # الانتظار للدورة القادمة (نفس حساب المهلة العادية)
+        if getattr(self, "_cli_fixed_interval", None) and int(self._cli_fixed_interval) > 0:
+            sleep_duration = int(self._cli_fixed_interval) * 60
+        else:
+            base_m = max(30, min(180, int(getattr(self, "loop_interval_minutes", 40) or 40)))
+            sleep_duration = random.randint(base_m * 60, (base_m + 10) * 60)
+        next_ts = time.time() + sleep_duration
+        next_iso = datetime.fromtimestamp(next_ts, timezone.utc).isoformat()
+        next_dt = datetime.fromtimestamp(next_ts).strftime("%H:%M:%S")
+        wait_minutes = round(sleep_duration / 60, 1)
+        self._set_state(
+            "waiting",
+            f"انتظار الدورة (متبقي {int(wait_minutes)} دقيقة - الساعة {next_dt})",
+            next_run=next_iso
+        )
+        self.log(f"😴 انتهت الدورة (عطل بروكسي). الدورة التالية #{self.iteration + 1} في تمام الساعة [{next_dt}] (بعد {int(wait_minutes)} دقيقة)...")
+        try:
+            await asyncio.wait_for(self._async_stop.wait(), timeout=float(sleep_duration))
+        except (asyncio.TimeoutError, TimeoutError):
+            pass
 
     async def _handle_seal_disconnect(self):
         """إيقاف فوري ونهائي عند رصد حظر القلعة لحظياً أثناء الجلسة (NOTIFY_SERVER_STATUS: seal)."""

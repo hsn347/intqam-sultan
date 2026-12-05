@@ -4,8 +4,9 @@ import {
   fetchCastles, fetchCastle, createCastle, updateCastle,
   updateCastleCredentials, toggleCastleActive, deleteCastle,
   startBot, stopBot, stopUserBots, getWsBaseUrl, getWsAuthQuery,
-  fetchUserSubscriptionsWallet, updateCastleSubscriptionsApi, updateSubscriptionCastlesApi,
+  fetchUserSubscriptionsWallet, fetchAdminUserSubscriptions, updateCastleSubscriptionsApi, updateSubscriptionCastlesApi,
 } from '../lib/botApi'
+import { useAuth } from './useAuth'
 import type { Castle, BotState, CastleConfig } from '../types'
 import { DEFAULT_CASTLE_CONFIG } from '../types'
 
@@ -747,11 +748,14 @@ export function useBatchUpdateCastleConfigs(userId: string) {
 
 // ─── User package wallet ───────────────────────────────────
 export function useUserWallet(userId: string, enabled = true) {
+  const { user } = useAuth()
+  // المشرف الذي يعرض مستخدماً آخر يجلب محفظة ذلك المستخدم (لا محفظته الشخصية)
+  const viewingOther = Boolean(userId && user?.uid && user.uid !== userId)
   return useQuery({
     queryKey: ['user_wallet', userId],
-    queryFn: fetchUserSubscriptionsWallet,
+    queryFn: () => (viewingOther ? fetchAdminUserSubscriptions(userId) : fetchUserSubscriptionsWallet()),
     staleTime: 15_000,
-    enabled: Boolean(userId) && enabled,
+    enabled: Boolean(userId) && Boolean(user?.uid) && enabled,
   })
 }
 

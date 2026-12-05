@@ -107,6 +107,15 @@
       "osVersion": "13",
       "timestamp": 1796153935.4377477,
       "source": "sdk_passport"
+    },
+    "ghss8@gmail.com": {
+      "userId": "369ef0f2b15afcab017a9d9f9eb4d6fb",
+      "sessionId": "AsepHLnornoKhM7tw1KXs2CzCfi/Ysv6Bnd82zHcPQ3/PAFNZqyzJikQiz/apAiPeCyUMhrttLehSn9XKXX7XQ==",
+      "deviceId": "9afd7b0d812b2b3c4cea88820e3517b6",
+      "model": "23049PCD8G",
+      "osVersion": "13",
+      "timestamp": 1796295592.7658217,
+      "source": "sdk_passport"
     }
   }
 }

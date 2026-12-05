@@ -2427,10 +2427,14 @@ class LiveMemoryEngine:
                                 binfo["hlv"] = str(new_hlv) if isinstance(binfo.get("hlv"), str) else new_hlv
                                 binfo["state"] = BUILD_STATE.NORMAL
                             elif optype_str in ("2", ""):
-                                current_lv = int(binfo.get("lv", 0) or 0)
-                                new_lv = current_lv + 1
-                                binfo["lv"] = str(new_lv) if isinstance(binfo.get("lv"), str) else new_lv
-                                binfo["state"] = BUILD_STATE.NORMAL
+                                # حماية من المضاعفة: إذا كانت حالة المبنى NORMAL فقد طُبِّق الإكمال محلياً مسبقاً
+                                # (مثل building.sync_in_memory_completed_queue بعد التسريع الفوري) ووصل هذا الإشعار متأخراً،
+                                # فلا نزيد المستوى مرة ثانية (كان يرفع مستوى الخيمة 2→3 فيُحسب تدريب 35 بدل 30 → رفض 4004).
+                                if str(binfo.get("state", BUILD_STATE.NORMAL)) != BUILD_STATE.NORMAL:
+                                    current_lv = int(binfo.get("lv", 0) or 0)
+                                    new_lv = current_lv + 1
+                                    binfo["lv"] = str(new_lv) if isinstance(binfo.get("lv"), str) else new_lv
+                                    binfo["state"] = BUILD_STATE.NORMAL
                             elif optype_str == "0":
                                 binfo["state"] = BUILD_STATE.NORMAL
                                 if int(binfo.get("lv", 0) or 0) == 0:

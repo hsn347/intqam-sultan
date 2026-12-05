@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from tasks.base_task import BaseTask, TaskResult
@@ -31,6 +32,12 @@ MAX_ROBOT_REFRESH_ATTEMPTS = 3 # الحد الأقصى لمحاولات تحدي
 # حالات الأبطال المسموحة رسمياً في الحلبة (heroSelectBanner.lua:14-19, 56-59 / heroDef.lua:56-62)
 # مسموح: NORMAL(1), BATTLE(4), DEFEND(5), ESCAPE(6) | محظور: DEAD(2), CAPTURED(3), GARRISON(7)
 ARENA_ALLOWED_HERO_STATES = (1, 4, 5, 6)
+
+# معايرة سعة الحلبة عند رفض السيرفر (errDef.lua: Err_ARENA_MAX_ARENA_ARMY = "853008"):
+# محاولتان إضافيتان كحد أقصى بنسب أقل (88% ثم 78%) ثم تهدئة 3 ساعات لمنع تكرار الطلبات المرفوضة.
+ARENA_ERR_MAX_ARMY = "853008"
+ARENA_CAP_RETRY_FACTORS = (0.88, 0.78)
+ARENA_CAP_COOLDOWN_SEC = 3 * 3600
 
 
 class ArenaTask(BaseTask):
@@ -164,12 +171,28 @@ class ArenaTask(BaseTask):
 
         return soldiers_map
 
-    def _build_arena_formation(self, my_arena_data: Dict[str, Any]) -> Dict[str, Any]:
+    def _arena_cap_ratio(self) -> float:
+        """
+        معامل معايرة سعة الحلبة المحفوظ على الاتصال نفسه (يبقى عبر التحديث الساخن والدورات):
+        1.0 افتراضياً، ويصغر فقط إذا رفض السيرفر العدد بكود 853008 ثم قبل نسبة أقل.
+        """
+        try:
+            val = float(getattr(self.conn, "_arena_cap_ratio", 1.0) or 1.0)
+        except (TypeError, ValueError):
+            val = 1.0
+        return min(1.0, max(0.5, val))
+
+    def _build_arena_formation(
+        self,
+        my_arena_data: Dict[str, Any],
+        cap_scale: Optional[float] = None,
+    ) -> Dict[str, Any]:
         """
         بناء أقوى تشكيلة للحلبة (دفاع أو هجوم) من الذاكرة الحية فقط (0-Network / Read-Only):
           - اختيار أقوى الأبطال المؤهلين وفق حالات الحلبة الرسمية (1, 4, 5, 6).
-          - حساب سعة الحلبة الحقيقية (is_arena=True يستثني برج السديم) وتوليد detail_c الرسمي.
-          - ملء 100% من سعة الحلبة بأقوى الجنود من كامل جيش القلعة (ALL_ARMY).
+          - حساب سعة الحلبة (is_arena=True يستثني برج السديم) مع استبعاد إضافة مهارات
+            الأبطال (القلعة التي حُسبت معها رُفضت 853008 من السيرفر) ثم تطبيق معامل المعايرة.
+          - ملء السعة بأقوى الجنود من كامل جيش القلعة (ALL_ARMY).
         """
         from tasks.march_manager import MarchManagerTask
         from tasks.march_capacity import calculate_march_capacity
@@ -188,7 +211,16 @@ class ArenaTask(BaseTask):
         hero_info = [{"heroID": hid} for hid in selected_hero_ids]
 
         cap_res = calculate_march_capacity(live_mem, hero_ids=selected_hero_ids or None, is_arena=True)
-        arena_cap = self._safe_int(cap_res.get("total"), 0)
+        cap_full = self._safe_int(cap_res.get("total"), 0)
+        hero_det = cap_res.get("hero_details") if isinstance(cap_res.get("hero_details"), dict) else {}
+        hero_skill_add = sum(
+            self._safe_int(h.get("skill_march_add"), 0)
+            for h in (hero_det.get("heroes") or [])
+            if isinstance(h, dict)
+        )
+        cap_base = max(self._safe_int(cap_res.get("base_without_heroes"), 0), cap_full - hero_skill_add)
+        scale = self._arena_cap_ratio() if cap_scale is None else min(1.0, max(0.3, float(cap_scale)))
+        arena_cap = int(cap_base * scale)
 
         all_soldiers_map = self._get_arena_all_soldiers(mgr, live_mem)
         enriched = []
@@ -244,7 +276,7 @@ class ArenaTask(BaseTask):
         attr_d = bd.get("attr_add") if isinstance(bd.get("attr_add"), dict) else {}
         base_val = self._safe_int(cap_res.get("base"), 0)
         base_add = self._safe_int(cap_res.get("add"), 0)
-        hero_add_num = self._safe_int(cap_res.get("hero_total"), 0)
+        hero_add_num = max(0, self._safe_int(cap_res.get("hero_total"), 0) - hero_skill_add)
         detail_c = {
             "base": base_val,
             "default": self._safe_int(bd.get("default"), 0),
@@ -267,6 +299,12 @@ class ArenaTask(BaseTask):
             "arms_info": arms_info,
             "divine_beast_info": divine_beast_info,
             "arena_cap": arena_cap,
+            "cap_full": cap_full,
+            "cap_base": cap_base,
+            "scale": scale,
+            "hero_skill_add": hero_skill_add,
+            "hero_total": self._safe_int(cap_res.get("hero_total"), 0),
+            "base_no_heroes": self._safe_int(cap_res.get("base_without_heroes"), 0),
             "total_soldiers": total_arena_soldiers,
             "my_dynamic_fc": my_dynamic_fc,
             "detail_c": detail_c,
@@ -287,37 +325,77 @@ class ArenaTask(BaseTask):
         if self._has_defend_formation(arena_key):
             return True, False, None, self._safe_int(my_arena_data.get("fightCapacity"), 0), ""
 
-        formation = self._build_arena_formation(my_arena_data)
-        if not formation["army_info"] or formation["arena_cap"] <= 0:
+        # تهدئة بعد استنفاد محاولات المعايرة بكود 853008: لا تُكرّر طلبات مرفوضة على السيرفر
+        cooldown_until = float(getattr(self.conn, "_arena_cap_cooldown_until", 0.0) or 0.0)
+        if cooldown_until > time.time():
+            mins = int((cooldown_until - time.time()) // 60) + 1
             self.log(
-                f"ℹ️ لا توجد قوات بالقلعة لتشكيل فيلق دفاعي في {arena_name} — تم التجاوز بأمان (0-Network)."
+                f"⏳ [الحلبة] تعيين الدفاع مؤجل لمدة ~{mins} دقيقة بعد رفض السيرفر المتكرر (853008) — لا طلبات إضافية."
             )
-            return False, False, None, 0, "لا توجد قوات بالقلعة لتشكيل فيلق دفاعي في الحلبة"
+            return False, False, None, 0, "تعيين الدفاع مؤجل بعد رفض السيرفر (853008)"
 
-        self.log(
-            f"🛡️ [الحلبة] لم تُعثر على تشكيلة دفاعية في {arena_name} — تعيين أقوى فيلق دفاعي تلقائياً "
-            f"({formation['total_soldiers']:,}/{formation['arena_cap']:,} جندي | أبطال: {formation['selected_hero_ids']})..."
-        )
-        defend_payload = {
-            "arenaType": battle_type,
-            "armyInfo": formation["army_info"],
-            "heroInfo": formation["hero_info"],
-            "armsInfo": formation["arms_info"],
-            "divineBeastInfo": formation["divine_beast_info"],
-            "detail_c": formation["detail_c"],
-            "bufflist_c": [],
-        }
-        r_def = await self.safe_query(
-            CMD_ARENA_MODULE,
-            REQ_ARENA_SET_DEFEND,
-            defend_payload,
-            min_delay=0.5,
-            max_delay=1.0,
-        )
-        if not r_def or str(r_def.get("err", "0")).strip() not in ("", "0", "Err_None"):
+        base_ratio = self._arena_cap_ratio()
+        scales = [base_ratio] + [base_ratio * f for f in ARENA_CAP_RETRY_FACTORS]
+        formation: Dict[str, Any] = {}
+        for attempt, scale in enumerate(scales):
+            formation = self._build_arena_formation(my_arena_data, cap_scale=scale)
+            if not formation["army_info"] or formation["arena_cap"] <= 0:
+                self.log(
+                    f"ℹ️ لا توجد قوات بالقلعة لتشكيل فيلق دفاعي في {arena_name} — تم التجاوز بأمان (0-Network)."
+                )
+                return False, False, None, 0, "لا توجد قوات بالقلعة لتشكيل فيلق دفاعي في الحلبة"
+
+            retry_note = f" [محاولة معايرة {attempt}/{len(scales) - 1}]" if attempt else ""
+            self.log(
+                f"🛡️ [الحلبة] لم تُعثر على تشكيلة دفاعية في {arena_name} — تعيين أقوى فيلق دفاعي تلقائياً{retry_note} "
+                f"({formation['total_soldiers']:,}/{formation['arena_cap']:,} جندي | أبطال: {formation['selected_hero_ids']})..."
+            )
+            defend_payload = {
+                "arenaType": battle_type,
+                "armyInfo": formation["army_info"],
+                "heroInfo": formation["hero_info"],
+                "armsInfo": formation["arms_info"],
+                "divineBeastInfo": formation["divine_beast_info"],
+                "detail_c": formation["detail_c"],
+                "bufflist_c": [],
+            }
+            r_def = await self.safe_query(
+                CMD_ARENA_MODULE,
+                REQ_ARENA_SET_DEFEND,
+                defend_payload,
+                min_delay=0.5,
+                max_delay=1.0,
+            )
+            if r_def and str(r_def.get("err", "0")).strip() in ("", "0", "Err_None"):
+                break
+
             err_code = str(r_def.get("err", "unknown")) if isinstance(r_def, dict) else "timeout"
             self.log(f"⚠️ [الحلبة] تعذر تعيين تشكيلة الدفاع في {arena_name} (كود السيرفر: {err_code}).")
-            return False, False, None, 0, f"فشل تعيين تشكيلة الدفاع ({err_code})"
+            if err_code != ARENA_ERR_MAX_ARMY:
+                return False, False, None, 0, f"فشل تعيين تشكيلة الدفاع ({err_code})"
+
+            # رفض 853008 (Err_ARENA_MAX_ARENA_ARMY): العدد المرسل يتجاوز سقف السيرفر — تشخيص موجز ثم معايرة محدودة
+            self.log(
+                f"🔬 [الحلبة][تشخيص 853008] المرسَل={formation['arena_cap']:,} | السعة الكلية بمهارات الأبطال={formation['cap_full']:,} "
+                f"| أساس بلا أبطال={formation['base_no_heroes']:,} | إضافة الأبطال={formation['hero_total']:,} "
+                f"(منها مهارات={formation['hero_skill_add']:,}) | معامل={formation['scale']:.2f} | قلعة Lv.{self.castle_level}"
+            )
+            if attempt >= len(scales) - 1:
+                setattr(self.conn, "_arena_cap_cooldown_until", time.time() + ARENA_CAP_COOLDOWN_SEC)
+                self.log(
+                    f"🛑 [الحلبة] استنفدت محاولات المعايرة الآمنة — إيقاف محاولات تعيين الدفاع لمدة "
+                    f"{ARENA_CAP_COOLDOWN_SEC // 3600} ساعات لحماية الحساب."
+                )
+                return False, False, None, 0, f"فشل تعيين تشكيلة الدفاع ({err_code})"
+            await asyncio.sleep(random.uniform(1.5, 3.0))
+
+        # نجاح بعد معايرة: حفظ المعامل المقبول لكي تنجح الدورات القادمة من أول محاولة
+        if formation.get("scale", 1.0) < base_ratio:
+            setattr(self.conn, "_arena_cap_ratio", float(formation["scale"]))
+            self.log(
+                f"💾 [الحلبة] تم اعتماد معامل سعة معاير {formation['scale']:.2f} لهذه القلعة "
+                f"(المقبول من السيرفر: {formation['arena_cap']:,})."
+            )
 
         rsp_def = r_def.get("data", {}).get("rspdata") if isinstance(r_def.get("data"), dict) else None
         if not isinstance(rsp_def, dict):

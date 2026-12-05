@@ -317,14 +317,22 @@ def call_engine_api(
     return ssh_run(client, cmd, timeout=timeout)
 
 
+def _self_safe_pattern(path: str) -> str:
+    """
+    نمط pkill -f آمن لا يطابق سطر أوامر الصدفة التي تنفذه (حيلة الأقواس [x]).
+    بدونها يقتل pkill الصدفة نفسها فتتوقف بقية الأوامر (مثل systemctl restart) بصمت.
+    """
+    return shlex.quote(f"[{path[0]}]{path[1:]}") if path else shlex.quote(path)
+
+
 def stop_service_cleanly(client, cfg: DeployConfig, include_engine: bool = True) -> str:
     """إيقاف خدمات المشروع فقط بأمان دون المساس بأي عمليات لمشاريع أخرى."""
-    api_pattern = shlex.quote(f"{cfg.remote_dir}/api_server.py")
+    api_pattern = _self_safe_pattern(f"{cfg.remote_dir}/api_server.py")
     svc = shlex.quote(cfg.service_name)
     cmds = [f"systemctl stop {svc} || true", f"pkill -9 -f {api_pattern} || true"]
     if include_engine:
         eng_svc = shlex.quote(cfg.engine_service_name)
-        eng_pattern = shlex.quote(f"{cfg.remote_dir}/bot_engine.py")
+        eng_pattern = _self_safe_pattern(f"{cfg.remote_dir}/bot_engine.py")
         cmds.extend([f"systemctl stop {eng_svc} || true", f"pkill -9 -f {eng_pattern} || true"])
     cmds.append("sleep 1")
     ssh_run(client, "; ".join(cmds), timeout=35)
@@ -365,15 +373,21 @@ def restart_service_and_wait(client, cfg: DeployConfig, include_engine: bool = T
     ssh_run(client, "systemctl daemon-reload", timeout=20)
     if include_engine:
         print(f"\n🔄 إعادة تشغيل محرك البوتات ({cfg.engine_service_name})...")
-        eng_pattern = shlex.quote(f"{cfg.remote_dir}/bot_engine.py")
+        eng_pattern = _self_safe_pattern(f"{cfg.remote_dir}/bot_engine.py")
         ssh_run(client, f"systemctl stop {eng_svc} 2>/dev/null || true; pkill -9 -f {eng_pattern} 2>/dev/null || true; systemctl enable {eng_svc} 2>/dev/null || true; systemctl restart {eng_svc}; sleep 1", timeout=40)
         eng_ok, eng_health = wait_for_engine_health(client, cfg, max_wait_sec=25)
         print(f"   حالة المحرك ({'OK' if eng_ok else 'WARN'}): {eng_health or 'no response'}")
         if not eng_ok:
-            return False
+            # شبكة أمان: محاولة تشغيل مباشرة ثانية قبل الاستسلام
+            print("   ⚠️ المحرك لم يستجب — محاولة تشغيل مباشرة ثانية عبر systemctl start...")
+            ssh_run(client, f"systemctl start {eng_svc}; sleep 2", timeout=30)
+            eng_ok, eng_health = wait_for_engine_health(client, cfg, max_wait_sec=25)
+            print(f"   حالة المحرك بعد المحاولة الثانية ({'OK' if eng_ok else 'FAIL'}): {eng_health or 'no response'}")
+            if not eng_ok:
+                return False
 
     print(f"\n🔄 إعادة تشغيل خادم الـ API ({cfg.service_name})...")
-    api_pattern = shlex.quote(f"{cfg.remote_dir}/api_server.py")
+    api_pattern = _self_safe_pattern(f"{cfg.remote_dir}/api_server.py")
     ssh_run(client, f"pkill -9 -f {api_pattern} 2>/dev/null || true; systemctl restart {svc}; sleep 1", timeout=40)
     status = ssh_run(client, f"systemctl is-active {svc} || true", timeout=15)
     print(f"   حالة الخدمة: {status}")
