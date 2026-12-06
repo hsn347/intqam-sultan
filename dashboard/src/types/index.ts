@@ -32,79 +32,19 @@ export interface AdminStats {
   connectedBots: number
 }
 
-export interface PackageTabDef {
+export interface TaskTabDef {
   id: string
   label_ar: string
   label_en: string
   label_tr: string
 }
 
-export interface PackageTaskCatalogItem {
+export interface TaskCatalogItem {
   key: string
   tab: string
   label_ar: string
   label_en: string
   label_tr: string
-}
-
-export interface PackageDefinition {
-  id: string
-  name_ar: string
-  name_en: string
-  name_tr: string
-  desc_ar?: string
-  desc_en?: string
-  desc_tr?: string
-  color: string
-  allowed_tasks: string[]
-  is_trial_default: boolean
-  is_active: boolean
-  sort_order: number
-  active_subs_count?: number
-  created_at?: string
-  updated_at?: string
-}
-
-export interface UserSubscriptionSlot {
-  id: number
-  user_id: string
-  package_id: string
-  package_name_ar: string
-  package_name_en: string
-  package_name_tr: string
-  package_color: string
-  allowed_tasks: string[]
-  max_castles: number
-  used_castles: number
-  free_castles: number
-  expires_at: string
-  days_remaining: number
-  status: 'active' | 'expired' | 'suspended'
-  is_valid: boolean
-  is_trial?: boolean
-  created_at?: string
-}
-
-export interface CastlePackageBadge {
-  subscription_id: number
-  package_id: string
-  name_ar: string
-  name_en: string
-  name_tr: string
-  color: string
-  expires_at: string
-}
-
-export interface CastleRequestedPackage {
-  package_id: string
-  name_ar: string
-  name_en: string
-  name_tr: string
-  color: string
-}
-
-export interface UserRequestedPackageSummary extends CastleRequestedPackage {
-  count: number
 }
 
 export interface User {
@@ -120,8 +60,8 @@ export interface User {
   is_banned: boolean
   banned_reason?: string
   subscription: Subscription
-  subscriptions?: UserSubscriptionSlot[]
-  requested_packages_summary?: UserRequestedPackageSummary[]
+  allowed_tasks?: string[] | null
+  allowed_tasks_count?: number
 }
 
 export interface CastleInfo {
@@ -320,11 +260,7 @@ export interface Castle {
   bot_status: BotStatus
   loop_interval?: number
   config: CastleConfig
-  subscription_ids?: number[]
-  packages?: CastlePackageBadge[]
   allowed_tasks?: string[] | null
-  requested_package_ids?: string[]
-  requested_packages?: CastleRequestedPackage[]
 }
 
 export const DEFAULT_CASTLE_CONFIG: CastleConfig = {
@@ -439,4 +375,45 @@ export interface StatsCard {
   icon: string
   color: string
   delta?: string
+}
+
+// ─── Subscription Events Audit Log ──────────────────
+export type SubscriptionLogCategory =
+  | 'all'
+  | 'approve'
+  | 'update'
+  | 'ban'
+  | 'expired'
+  | 'register'
+  | 'delete'
+
+export interface SubscriptionLogsCounts {
+  all: number
+  approve: number
+  update: number
+  ban: number
+  expired: number
+  register: number
+  delete: number
+}
+
+export interface SubscriptionAuditLogItem {
+  id: number
+  action: string
+  category: Exclude<SubscriptionLogCategory, 'all'>
+  actor_uid: string
+  actor_email: string
+  target_uid: string
+  target_email: string
+  target_username: string
+  target_tenant_domain: string
+  details: Record<string, any>
+  created_at: string
+}
+
+export interface SubscriptionLogsResponse {
+  logs: SubscriptionAuditLogItem[]
+  counts: SubscriptionLogsCounts | null
+  has_more: boolean
+  next_before_id: number | null
 }

@@ -417,48 +417,6 @@ class CastleCreateRequest(BaseModel):
     password: Optional[str] = ""
     castle_name: Optional[str] = ""
     config: Optional[Dict[str, Any]] = None
-    subscription_ids: Optional[List[int]] = None
-    requested_package_ids: Optional[List[str]] = None
-
-
-class PackageUpsertPayload(BaseModel):
-    id: Optional[str] = None
-    name_ar: str
-    name_en: Optional[str] = ""
-    name_tr: Optional[str] = ""
-    desc_ar: Optional[str] = ""
-    desc_en: Optional[str] = ""
-    desc_tr: Optional[str] = ""
-    color: Optional[str] = "#10b981"
-    allowed_tasks: List[str] = []
-    is_trial_default: Optional[bool] = False
-    is_active: Optional[bool] = True
-    sort_order: Optional[int] = None
-
-
-class UserSubscriptionCreatePayload(BaseModel):
-    package_id: str
-    max_castles: int = 1
-    days: Optional[int] = None
-    expires_at: Optional[str] = None
-    is_trial: Optional[bool] = False
-
-
-class UserSubscriptionUpdatePayload(BaseModel):
-    package_id: Optional[str] = None
-    max_castles: Optional[int] = None
-    days: Optional[int] = None
-    expires_at: Optional[str] = None
-    status: Optional[str] = None
-
-
-class CastleSubscriptionsUpdatePayload(BaseModel):
-    subscription_ids: List[int] = []
-    requested_package_ids: Optional[List[str]] = None
-
-
-class SubscriptionCastlesUpdatePayload(BaseModel):
-    castle_ids: List[str] = []
 
 from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -687,7 +645,10 @@ class AdminUpdateSubscriptionPayload(BaseModel):
     subscription_status: Optional[str] = None
     expires_at: Optional[str] = None
     max_castles_allowed: Optional[int] = Field(default=None, ge=0, le=10000)
-    days: Optional[int] = Field(default=None, ge=0, le=3650)
+    days: Optional[int] = Field(default=None, ge=0, le=36500)
+    allowed_tasks: Optional[List[str]] = None
+    is_banned: Optional[bool] = None
+    banned_reason: Optional[str] = None
 
 class AdminBanUserPayload(BaseModel):
     is_banned: Optional[bool] = None
@@ -779,6 +740,9 @@ def get_user_profile(current_user: Dict[str, Any] = Depends(get_current_user)):
     user_out = dict(current_user)
     if user_out.get("uid"):
         user_out.update(db.get_user_castle_counts(user_out["uid"]))
+    user_out["allowed_tasks"] = (
+        None if is_super_admin(user_out) else db.parse_user_allowed_tasks(user_out.get("allowed_tasks"))
+    )
     return {"status": "ok", "user": user_out}
 
 @app.post("/api/users/register")
@@ -791,6 +755,11 @@ def register_user(req: UserRegisterRequest, current_user: Dict[str, Any] = Depen
         username=req.username,
         phone=req.phone,
         tenant_domain=req.tenant_domain,
+    )
+    db.enrich_recent_registration_audit(
+        uid=current_user["uid"],
+        username=req.username or "",
+        tenant_domain=req.tenant_domain or "",
     )
     return {"status": "ok", "user": user}
 
@@ -805,78 +774,25 @@ def update_user_profile_api(req: UserProfileUpdateRequest, current_user: Dict[st
 @app.get("/api/users/subscription")
 @app.get("/api/user/subscription")
 def get_user_subscription(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """جلب تفاصيل صلاحية اشتراك المستخدم ومحفظة باقاته"""
+    """جلب تفاصيل صلاحية اشتراك المستخدم والمهام المسموحة له"""
     uid = current_user["uid"]
     valid, reason = db.check_user_subscription_db(uid)
-    wallet = db.list_user_subscriptions(uid, include_expired=True)
+    allowed = None if is_super_admin(current_user) else db.parse_user_allowed_tasks(current_user.get("allowed_tasks"))
     return {
         "valid": valid,
         "reason": reason,
         "subscription_end": current_user.get("subscription_end"),
         "max_castles": current_user.get("max_castles", 50),
         "role": current_user.get("role", "user"),
-        "subscriptions": wallet,
+        "allowed_tasks": allowed,
     }
 
 
-@app.get("/api/user/subscriptions")
-def get_user_subscriptions_wallet(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """جلب محفظة باقات المستخدم الحالية مع المقاعد المتاحة والمستخدمة."""
-    return {
-        "status": "ok",
-        "subscriptions": db.list_user_subscriptions(current_user["uid"], include_expired=True),
-    }
-
-
-@app.put("/api/user/subscriptions/{sub_id}/castles")
-async def update_subscription_castles(
-    sub_id: int,
-    payload: SubscriptionCastlesUpdatePayload,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """تعيين/تبديل القلاع المرتبطة بباقة معينة في محفظة المستخدم دفعة واحدة ذرياً."""
-    uid = current_user["uid"]
-    try:
-        res = db.set_subscription_castles(sub_id=sub_id, user_id=uid, castle_ids=payload.castle_ids)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    # إيقاف البوت فقط للقلاع التي لم يبقَ لها أي باقة أخرى سارية
-    stopped_cids = []
-    for item in res.get("stopped_castles") or []:
-        em = item.get("email")
-        if em:
-            try:
-                await bot_manager.stop_bot(em)
-            except Exception:
-                pass
-        if item.get("castle_id"):
-            stopped_cids.append(item["castle_id"])
-    _invalidate_ws_status_cache(stopped_cids or None)
-
-    return {
-        "status": "ok",
-        "subscription_id": res["subscription_id"],
-        "castle_ids": res["castle_ids"],
-        "subscriptions": db.list_user_subscriptions(uid, include_expired=True),
-    }
-
-
-@app.get("/api/packages/catalog")
-def get_packages_catalog(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """جلب الكتالوج المركزي الرسمي للـ 29 مهمة موزّعة على الـ 7 تبويبات."""
-    from core.packages import PACKAGE_TABS, PACKAGE_TASK_CATALOG
-    return {"status": "ok", "tabs": PACKAGE_TABS, "tasks": PACKAGE_TASK_CATALOG}
-
-
-@app.get("/api/packages")
-def list_public_packages(
-    include_inactive: bool = Query(False),
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """جلب قائمة الباقات المعتمدة (يعرض غير النشطة للمشرف الرئيسي فقط عند الطلب)."""
-    allow_inactive = bool(include_inactive and is_super_admin(current_user))
-    return {"status": "ok", "packages": db.list_packages(include_inactive=allow_inactive)}
+@app.get("/api/tasks/catalog")
+def get_tasks_catalog(current_user: Dict[str, Any] = Depends(get_current_user)):
+    """جلب الكتالوج المركزي الرسمي للـ 29 مهمة موزّعة على الـ 7 أقسام."""
+    from core.user_tasks import TASK_TABS, TASK_CATALOG
+    return {"status": "ok", "tabs": TASK_TABS, "tasks": TASK_CATALOG, "total": len(TASK_CATALOG)}
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1000,22 +916,15 @@ def list_castles(
     else:
         castles = db.get_user_castles(target_uid) if target_uid else db.get_all_castles()
 
-    # دمج الحالة الحية من الذاكرة اللحظية + باقات القلاع باستعلام واحد مجمّع (0 N+1)
-    owner_is_admin = bool(is_admin and (not target_uid or target_uid == caller_uid))
-    pkg_map = db.get_castles_packages_map(
-        [str(c.get("castle_id") or "") for c in castles],
-        owner_is_admin=owner_is_admin,
+    # دمج الحالة الحية من الذاكرة اللحظية + المهام المسموحة لمالك كل قلعة باستعلام واحد مجمّع (0 N+1)
+    allowed_map = db.get_castles_allowed_tasks_map(
+        [(str(c.get("castle_id") or ""), str(c.get("user_id") or "")) for c in castles]
     )
     for c in castles:
         em = c.get("email", "")
         _hydrate_castle_runtime_state(c, bot_manager.get_bot(em))
-        p_info = pkg_map.get(str(c.get("castle_id") or ""))
-        if p_info is not None:
-            c["subscription_ids"] = p_info["subscription_ids"]
-            c["packages"] = p_info["packages"]
-            c["allowed_tasks"] = p_info["allowed_tasks"]
-            c["requested_package_ids"] = p_info.get("requested_package_ids", [])
-            c["requested_packages"] = p_info.get("requested_packages", [])
+        cid_s = str(c.get("castle_id") or "")
+        c["allowed_tasks"] = allowed_map.get(cid_s)
 
     return {"status": "ok", "castles": castles}
 
@@ -1028,22 +937,16 @@ def get_castle_config(castle_id: str, current_user: Dict[str, Any] = Depends(get
         raise HTTPException(status_code=404, detail="إعدادات القلعة غير موجودة")
     return {"status": "ok", "config": cfg}
 
-def _attach_castle_packages(castle: Optional[Dict[str, Any]]) -> None:
-    """إرفاق حقول باقات القلعة (subscription_ids, packages, allowed_tasks) بأي رد يحتوي على كائن قلعة."""
+def _attach_castle_allowed_tasks(castle: Optional[Dict[str, Any]]) -> None:
+    """إرفاق حقل allowed_tasks الخاص بمالك القلعة بأي رد يحتوي على كائن قلعة."""
     if not isinstance(castle, dict):
         return
-    cid = str(castle.get("castle_id") or "").strip()
-    if not cid:
+    uid = str(castle.get("user_id") or "").strip()
+    if not uid:
+        castle["allowed_tasks"] = None
         return
-    owner_u = db.get_user(str(castle.get("user_id") or ""))
-    owner_is_adm = bool(owner_u and is_super_admin(owner_u))
-    p_info = db.get_castles_packages_map([cid], owner_is_admin=owner_is_adm).get(cid)
-    if p_info is not None:
-        castle["subscription_ids"] = p_info["subscription_ids"]
-        castle["packages"] = p_info["packages"]
-        castle["allowed_tasks"] = p_info["allowed_tasks"]
-        castle["requested_package_ids"] = p_info.get("requested_package_ids", [])
-        castle["requested_packages"] = p_info.get("requested_packages", [])
+    allowed = db.get_user_allowed_tasks(uid)
+    castle["allowed_tasks"] = None if allowed is None else sorted(allowed)
 
 
 @app.get("/api/castles/{castle_id}")
@@ -1055,7 +958,7 @@ def get_castle_detail(castle_id: str, current_user: Dict[str, Any] = Depends(get
         raise HTTPException(status_code=404, detail="القلعة غير موجودة")
 
     _hydrate_castle_runtime_state(castle, bot_manager.get_bot(castle.get("email", "")))
-    _attach_castle_packages(castle)
+    _attach_castle_allowed_tasks(castle)
 
     return {"status": "ok", "castle": castle}
 
@@ -1077,34 +980,14 @@ def create_castle(req: CastleCreateRequest, current_user: Dict[str, Any] = Depen
             raise HTTPException(status_code=400, detail="هذا البريد الإلكتروني مسجل مسبقاً في النظام")
 
         is_pending = False
-        user_wallet: List[Dict[str, Any]] = []
-        has_any_wallet_history = False
+        user_allowed_tasks: Optional[Set[str]] = None
         if not is_admin:
             fresh_user = db.get_user(uid) or current_user
-            all_wallet = db.list_user_subscriptions(uid, include_expired=True)
-            has_any_wallet_history = len(all_wallet) > 0
-            user_wallet = [s for s in all_wallet if s.get("is_valid")]
-            req_sub_ids = {int(x) for x in (req.subscription_ids or []) if x is not None}
-            req_pkg_ids = {str(x).strip() for x in (req.requested_package_ids or []) if x and str(x).strip()}
-
-            if user_wallet:
-                if req_sub_ids or req_pkg_ids:
-                    will_assign_now = any(
-                        int(s.get("free_castles") or 0) > 0
-                        and (int(s["id"]) in req_sub_ids or str(s["package_id"]) in req_pkg_ids)
-                        for s in user_wallet
-                    )
-                else:
-                    # بدون تحديد باقة: لا نوزع عشوائياً وتبقى القلعة بانتظار التعيين
-                    will_assign_now = False
-                is_pending = not will_assign_now
-            elif has_any_wallet_history:
-                is_pending = True
-            else:
-                is_sub_valid, _ = db.check_user_subscription_db(uid)
-                max_castles = max(0, int(fresh_user.get("max_castles") or 0))
-                active_count = db.count_user_active_castles(uid)
-                is_pending = (not is_sub_valid) or (active_count >= max_castles)
+            is_sub_valid, _ = db.check_user_subscription_db(uid)
+            max_castles = max(0, int(fresh_user.get("max_castles") or 0))
+            active_count = db.count_user_active_castles(uid)
+            is_pending = (not is_sub_valid) or (active_count >= max_castles)
+            user_allowed_tasks = db.get_user_allowed_tasks(uid)
 
             if is_pending:
                 pending_count = db.count_user_pending_castles(uid)
@@ -1114,53 +997,19 @@ def create_castle(req: CastleCreateRequest, current_user: Dict[str, Any] = Depen
                         detail=f"وصلت للحد الأقصى المسموح به للقلاع المعلقة ({db.MAX_PENDING_CASTLES_PER_USER} قلعة كحد أقصى)",
                     )
 
+        init_cfg = db.build_default_new_castle_config(allowed_tasks=user_allowed_tasks)
         created = db.create_castle_db(
             user_id=uid,
             email=clean_email,
             password=req.password or "",
             castle_name=req.castle_name or "",
-            config=db.build_default_new_castle_config(),
+            config=init_cfg,
             castle_id=req.castle_id,
             is_active=not is_pending,
             state="pending" if is_pending else "idle",
             conn_state="idle",
-            status_message="بانتظار تعيين باقة للقلعة" if is_pending else "جاهز للتشغيل",
-            requested_package_ids=None if is_admin else req.requested_package_ids,
+            status_message="بانتظار موافقة الإدارة لتفعيل القلعة" if is_pending else "جاهز للتشغيل",
         )
-        if not is_admin:
-            assigned_ids, remaining_req = db.assign_castle_packages_on_create(
-                created["castle_id"],
-                uid,
-                preferred_sub_ids=req.subscription_ids,
-                requested_package_ids=req.requested_package_ids,
-            )
-            created["requested_package_ids"] = remaining_req
-            if assigned_ids and is_pending:
-                is_pending = False
-                db.update_castle_db(
-                    created["castle_id"],
-                    {"is_active": True, "state": "idle", "status_message": "جاهز للتشغيل"},
-                    uid,
-                )
-                created["is_active"] = True
-                created["state"] = "idle"
-            elif not assigned_ids and not is_pending and (user_wallet or has_any_wallet_history):
-                is_pending = True
-                db.update_castle_db(
-                    created["castle_id"],
-                    {"is_active": False, "state": "pending", "status_message": "بانتظار تعيين باقة للقلعة"},
-                    uid,
-                )
-                created["is_active"] = False
-                created["state"] = "pending"
-
-            # تصفية المهام الافتراضية في عمود config وفق الباقة الفعلية للقلعة الجديدة
-            # حتى تُحفظ المهام خارج الباقة كـ enabled=False ولا تعمل بالخطأ عند الترقية لاحقاً
-            _, _, eff_allowed_tasks, _ = db.get_castle_effective_package(created["castle_id"])
-            if eff_allowed_tasks is not None:
-                filtered_cfg = db.build_default_new_castle_config(allowed_tasks=eff_allowed_tasks)
-                db.update_castle_config(created["castle_id"], filtered_cfg, uid)
-                created["config"] = filtered_cfg
 
     # التوثيق الفوري خارج القفل (طلب شبكي): فقط للقلاع غير المعلقة
     if not is_pending and clean_email and req.password:
@@ -1184,7 +1033,7 @@ def create_castle(req: CastleCreateRequest, current_user: Dict[str, Any] = Depen
         engine.proxy_call_sync("sync_castle_index", {"email": clean_email, "user_id": uid})
     except Exception:
         pass
-    _attach_castle_packages(created)
+    _attach_castle_allowed_tasks(created)
     return {"status": "ok", "castle": created}
 
 @app.put("/api/castles/loop-intervals")
@@ -1245,11 +1094,11 @@ def update_castle(castle_id: str, req: CastleUpdateRequest, current_user: Dict[s
 
         # استخراج الحقول المرسلة فقط بعد فحصها وتصفيتها تلقائياً عبر Pydantic
         validated_updates = req.config.model_dump(exclude_none=True)
-        # منع تفعيل أي مهمة مقفولة خارج باقات القلعة مع الحفاظ على الإعدادات القديمة دون مسحها
+        # منع تفعيل أي مهمة مقفولة على المستخدم مع الحفاظ على الإعدادات القديمة دون مسحها
         if not is_admin:
-            from core.packages import sanitize_config_update_for_package
-            _, _, allowed_tasks, _ = db.get_castle_effective_package(castle_id)
-            validated_updates = sanitize_config_update_for_package(clean_config, validated_updates, allowed_tasks)
+            from core.user_tasks import sanitize_config_update_for_user_tasks
+            _, _, allowed_tasks = db.get_castle_effective_access(castle_id)
+            validated_updates = sanitize_config_update_for_user_tasks(clean_config, validated_updates, allowed_tasks)
         clean_config.update(validated_updates)
         # ضمان وجود المهام الخلفية الإلزامية دائماً في الإعدادات
         clean_config.setdefault("daily_quest", {"enabled": True})
@@ -1272,44 +1121,8 @@ def update_castle(castle_id: str, req: CastleUpdateRequest, current_user: Dict[s
         except Exception:
             pass
 
-    _attach_castle_packages(updated)
+    _attach_castle_allowed_tasks(updated)
     return {"status": "ok", "castle": updated}
-
-
-@app.put("/api/castles/{castle_id}/subscriptions")
-async def update_castle_subscriptions(
-    castle_id: str,
-    payload: CastleSubscriptionsUpdatePayload,
-    current_user: Dict[str, Any] = Depends(get_current_user),
-):
-    """تعيين أو تبديل أو فك باقة/عدة باقات على قلعة بحرية كاملة (تدعم تعدد الباقات لنفس القلعة)."""
-    is_admin = is_super_admin(current_user)
-    try:
-        res = db.set_castle_subscriptions(
-            castle_id=castle_id,
-            user_id=current_user["uid"],
-            subscription_ids=payload.subscription_ids,
-            is_admin=is_admin,
-            requested_package_ids=payload.requested_package_ids,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    # إيقاف البوت فقط عند فك جميع الباقات عن القلعة؛ أما تبديل الباقات فيُقرأ بداية الدورة القادمة
-    if res.get("should_stop_bot") and res.get("email"):
-        try:
-            await bot_manager.stop_bot(res["email"])
-        except Exception:
-            pass
-
-    _invalidate_ws_status_cache([castle_id])
-    castle = db.get_castle_by_id(castle_id, None if is_admin else current_user["uid"])
-    _attach_castle_packages(castle)
-    return {
-        "status": "ok",
-        "castle": castle,
-        "subscriptions": db.list_user_subscriptions(current_user["uid"], include_expired=True),
-    }
 
 @app.put("/api/castles/{castle_id}/credentials")
 def update_castle_credentials(castle_id: str, req: CastleCredentialsRequest, current_user: Dict[str, Any] = Depends(get_current_user)):
@@ -1499,11 +1312,11 @@ async def _start_bot_locked(payload: BotStartPayload, current_user: Dict[str, An
     if not c.get("is_active") or str(c.get("state") or "").strip().lower() in ("pending", "rejected"):
         raise HTTPException(status_code=403, detail="هذه القلعة مجمدة أو غير مفعلة حالياً")
 
-    # التحقق من امتلاك القلعة لباقة سارية واحدة على الأقل (لغير المشرفين)
+    # التحقق من صلاحية اشتراك مالك القلعة (لغير المشرفين)
     if not is_admin:
-        pkg_ok, pkg_reason, _, _ = db.get_castle_effective_package(str(c.get("castle_id") or cid))
-        if not pkg_ok:
-            raise HTTPException(status_code=403, detail=f"لا يمكن تشغيل القلعة: {pkg_reason}")
+        access_ok, access_reason, _ = db.get_castle_effective_access(str(c.get("castle_id") or cid))
+        if not access_ok:
+            raise HTTPException(status_code=403, detail=f"لا يمكن تشغيل القلعة: {access_reason}")
 
     # فرض حد الحصة (max_castles) على عدد البوتات النشطة لنفس المالك
     owner_uid = str(c.get("user_id") or current_user.get("uid") or "").strip()
@@ -1876,7 +1689,7 @@ def admin_stats(admin: Dict[str, Any] = Depends(require_admin)):
 
 @app.get("/api/admin/users")
 def admin_users(admin: Dict[str, Any] = Depends(require_any_admin)):
-    """قائمة المستخدمين مع أعداد القلاع الفعلية ومحفظة الباقات لكل مستخدم (0 N+1)."""
+    """قائمة المستخدمين مع أعداد القلاع الفعلية وصلاحيات المهام لكل مستخدم (0 N+1)."""
     admin_email = (admin.get("email") or "").strip().lower()
     live_bots = bot_manager.list_all_bots()
     users = db.get_all_users(
@@ -1884,68 +1697,7 @@ def admin_users(admin: Dict[str, Any] = Depends(require_any_admin)):
         exclude_email=admin_email,
         live_bots=live_bots,
     )
-    subs_map = db.get_all_users_subscriptions_map()
-    req_map = db.get_all_users_requested_packages_map()
-    for u in users:
-        u_uid = str(u.get("uid") or "")
-        u["subscriptions"] = subs_map.get(u_uid, [])
-        u["requested_packages_summary"] = req_map.get(u_uid, [])
     return {"status": "ok", "users": users}
-
-
-# ─── إدارة الباقات المركزية (المشرف الرئيسي فقط: SuperAdmin) ──────────────────
-
-@app.post("/api/admin/packages")
-def admin_create_package(payload: PackageUpsertPayload, admin: Dict[str, Any] = Depends(require_admin)):
-    """إنشاء باقة اشتراك جديدة (حصرياً للمشرف الرئيسي)."""
-    try:
-        pkg = db.create_package(payload.model_dump())
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=f"pkg:{pkg['id']}",
-        action="create_package",
-        details={"package_id": pkg["id"], "tasks_count": len(pkg.get("allowed_tasks") or [])},
-    )
-    return {"status": "ok", "package": pkg}
-
-
-@app.put("/api/admin/packages/{package_id}")
-def admin_update_package(package_id: str, payload: PackageUpsertPayload, admin: Dict[str, Any] = Depends(require_admin)):
-    """تعديل باقة ومهامها المسموحة (يُطبّق تلقائياً مع بداية الدورة القادمة لكل قلعة)."""
-    try:
-        pkg = db.update_package(package_id, payload.model_dump(exclude_none=True))
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=f"pkg:{package_id}",
-        action="update_package",
-        details={"package_id": package_id, "tasks_count": len(pkg.get("allowed_tasks") or []), "is_trial_default": pkg.get("is_trial_default")},
-    )
-    return {"status": "ok", "package": pkg}
-
-
-@app.delete("/api/admin/packages/{package_id}")
-def admin_delete_package(package_id: str, admin: Dict[str, Any] = Depends(require_admin)):
-    """حذف باقة غير مستخدمة (حصرياً للمشرف الرئيسي)."""
-    try:
-        ok = db.delete_package(package_id)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if not ok:
-        raise HTTPException(status_code=404, detail="الباقة غير موجودة")
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=f"pkg:{package_id}",
-        action="delete_package",
-        details={"package_id": package_id},
-    )
-    return {"status": "ok", "message": "تم حذف الباقة بنجاح"}
 
 
 def _assert_admin_can_manage_user(admin: Dict[str, Any], target_user: Dict[str, Any]) -> None:
@@ -1961,131 +1713,6 @@ def _assert_admin_can_manage_user(admin: Dict[str, Any], target_user: Dict[str, 
         raise HTTPException(status_code=403, detail="لا يمكنك إدارة مستخدم خارج نطاقك")
 
 
-# ─── إدارة محفظة اشتراكات المستخدم (المشرف الرئيسي + مشرفو التجار) ────────────
-
-@app.get("/api/admin/users/{uid}/subscriptions")
-def admin_list_user_subscriptions(uid: str, admin: Dict[str, Any] = Depends(require_any_admin)):
-    target = db.get_user(uid)
-    if not target:
-        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
-    _assert_admin_can_manage_user(admin, target)
-    return {"status": "ok", "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
-
-
-@app.post("/api/admin/users/{uid}/subscriptions")
-def admin_add_user_subscription(
-    uid: str,
-    payload: UserSubscriptionCreatePayload,
-    admin: Dict[str, Any] = Depends(require_any_admin),
-):
-    """إضافة باقة جديدة إلى محفظة اشتراكات العميل (يدعم تعدد الباقات في نفس الحساب)."""
-    target = db.get_user(uid)
-    if not target:
-        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
-    _assert_admin_can_manage_user(admin, target)
-    if payload.expires_at:
-        exp_iso = payload.expires_at
-    else:
-        days_val = max(1, int(payload.days or 30))
-        exp_iso = (datetime.now(timezone.utc) + timedelta(days=days_val)).isoformat()
-    try:
-        sub = db.add_user_subscription(
-            user_id=uid,
-            package_id=payload.package_id,
-            max_castles=max(1, int(payload.max_castles or 1)),
-            expires_at=exp_iso,
-            is_trial=bool(payload.is_trial),
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    _invalidate_ws_status_cache()
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=uid,
-        action="add_user_subscription",
-        details={"sub_id": sub["id"], "package_id": sub["package_id"], "max_castles": sub["max_castles"], "expires_at": sub["expires_at"]},
-    )
-    return {"status": "ok", "subscription": sub, "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
-
-
-@app.put("/api/admin/users/{uid}/subscriptions/{sub_id}")
-async def admin_update_user_subscription(
-    uid: str,
-    sub_id: int,
-    payload: UserSubscriptionUpdatePayload,
-    admin: Dict[str, Any] = Depends(require_any_admin),
-):
-    """تعديل/تمديد اشتراك محدد في محفظة العميل وإيقاف القلاع الزائدة فقط."""
-    target = db.get_user(uid)
-    if not target:
-        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
-    _assert_admin_can_manage_user(admin, target)
-    exp_iso = payload.expires_at
-    if exp_iso is None and payload.days is not None:
-        exp_iso = (datetime.now(timezone.utc) + timedelta(days=max(0, int(payload.days)))).isoformat()
-    try:
-        updated, stopped_cids = db.update_user_subscription_entry(
-            sub_id=sub_id,
-            user_id=uid,
-            package_id=payload.package_id,
-            max_castles=payload.max_castles,
-            expires_at=exp_iso,
-            status=payload.status,
-        )
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    for cid in stopped_cids:
-        c_rec = db.get_castle_by_id(cid)
-        if c_rec and c_rec.get("email"):
-            try:
-                await bot_manager.stop_bot(c_rec["email"])
-            except Exception:
-                pass
-    _invalidate_ws_status_cache(stopped_cids or None)
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=uid,
-        action="update_user_subscription",
-        details={"sub_id": sub_id, "package_id": updated.get("package_id"), "max_castles": updated.get("max_castles"), "expires_at": updated.get("expires_at"), "stopped_cids": stopped_cids},
-    )
-    return {"status": "ok", "subscription": updated, "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
-
-
-@app.delete("/api/admin/users/{uid}/subscriptions/{sub_id}")
-async def admin_delete_user_subscription(
-    uid: str,
-    sub_id: int,
-    admin: Dict[str, Any] = Depends(require_any_admin),
-):
-    """حذف اشتراك من محفظة العميل وإيقاف القلاع التي لم يبقَ لها اشتراك سارٍ."""
-    target = db.get_user(uid)
-    if not target:
-        raise HTTPException(status_code=404, detail="المستخدم غير موجود")
-    _assert_admin_can_manage_user(admin, target)
-    try:
-        stopped_cids = db.delete_user_subscription_entry(sub_id=sub_id, user_id=uid)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    for cid in stopped_cids:
-        c_rec = db.get_castle_by_id(cid)
-        if c_rec and c_rec.get("email"):
-            try:
-                await bot_manager.stop_bot(c_rec["email"])
-            except Exception:
-                pass
-    _invalidate_ws_status_cache(stopped_cids or None)
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=uid,
-        action="delete_user_subscription",
-        details={"sub_id": sub_id, "stopped_cids": stopped_cids},
-    )
-    return {"status": "ok", "subscriptions": db.list_user_subscriptions(uid, include_expired=True)}
-
 @app.get("/api/admin/merchants/overview")
 def admin_merchants(admin: Dict[str, Any] = Depends(require_admin)):
     """قائمة التجار والنطاقات"""
@@ -2098,23 +1725,46 @@ def admin_merchants(admin: Dict[str, Any] = Depends(require_admin)):
 async def admin_update_subscription(
     uid: str,
     payload: Optional[AdminUpdateSubscriptionPayload] = None,
-    days: Optional[int] = Query(None, ge=0, le=3650),
-    admin: Dict[str, Any] = Depends(require_admin)
+    days: Optional[int] = Query(None, ge=0, le=36500),
+    admin: Dict[str, Any] = Depends(require_any_admin)
 ):
-    """تعديل أو تمديد اشتراك مستخدم مع ترقية/تجميد القلاع حسب الحصة وإيقاف البوتات المرجعة للانتظار فوراً"""
+    """تعديل موحّد لاشتراك وحصة ومهام وحالة/حظر المستخدم مع مزامنة القلاع وإيقاف البوتات المتأثرة فوراً."""
     target = db.get_user(uid)
     if not target:
         raise HTTPException(status_code=404, detail="المستخدم غير موجود")
+    _assert_admin_can_manage_user(admin, target)
+
+    from core.user_tasks import ALL_TASK_KEYS
+    total_catalog_tasks = len(ALL_TASK_KEYS)
+    old_expires_at = target.get("subscription_end")
+    old_max_castles = int(target.get("max_castles") or 0)
+    old_status = str(target.get("status") or "").strip().lower()
+    old_is_banned = bool(target.get("is_banned"))
+    old_parsed_tasks = db.parse_user_allowed_tasks(target.get("allowed_tasks"))
+    old_tasks_count = total_catalog_tasks if old_parsed_tasks is None else len(old_parsed_tasks)
+    target_snap = {
+        "target_email": str(target.get("email") or ""),
+        "target_username": str(target.get("username") or ""),
+        "tenant_domain": str(target.get("tenant_domain") or ""),
+    }
 
     safe_days_param = days if isinstance(days, int) else None
+    fields_set = payload.model_fields_set if payload is not None else set()
+    has_direct_fields = bool(
+        payload and (
+            payload.expires_at
+            or payload.subscription_status
+            or payload.max_castles_allowed is not None
+            or payload.plan_id is not None
+            or payload.plan_name is not None
+            or "allowed_tasks" in fields_set
+            or payload.is_banned is not None
+        )
+    )
 
-    if payload and (
-        payload.expires_at
-        or payload.subscription_status
-        or payload.max_castles_allowed is not None
-        or payload.plan_id is not None
-        or payload.plan_name is not None
-    ):
+    should_stop_all_user_bots = False
+    saved_allowed_tasks: Any = None
+    if has_direct_fields and payload is not None:
         with db.get_connection() as conn:
             updates = []
             params: List[Any] = []
@@ -2129,6 +1779,10 @@ async def admin_update_subscription(
                     st = "pending"
                 elif raw_st == "suspended":
                     st = "suspended"
+                    should_stop_all_user_bots = True
+                elif raw_st == "expired":
+                    st = "approved"
+                    should_stop_all_user_bots = True
                 else:
                     st = "approved"
                 updates.append("status = ?")
@@ -2145,6 +1799,16 @@ async def admin_update_subscription(
             if updates:
                 params.append(uid)
                 conn.execute(f"UPDATE users SET {', '.join(updates)} WHERE uid = ?", params)
+
+        if "allowed_tasks" in fields_set:
+            saved_allowed_tasks = db.set_user_allowed_tasks(uid, payload.allowed_tasks)
+
+        if payload.is_banned is not None:
+            ban_reason = str(payload.banned_reason or "").strip() if payload.is_banned else ""
+            db.ban_user(uid, bool(payload.is_banned), reason=ban_reason)
+            if payload.is_banned:
+                should_stop_all_user_bots = True
+
         quota_sync = db.sync_user_castles_to_quota(uid)
         promoted = quota_sync["promoted"]
         demoted = quota_sync["demoted"]
@@ -2154,7 +1818,35 @@ async def admin_update_subscription(
         promoted = []
         demoted = []
 
-    if demoted:
+    stopped_cids: List[str] = []
+    if should_stop_all_user_bots:
+        try:
+            stop_msg = (
+                "متوقف: الحساب محظور من الإدارة"
+                if (payload and payload.is_banned)
+                else ("متوقف: تم تعليق الاشتراك مؤقتاً" if (payload and payload.subscription_status == "suspended") else "متوقف: انتهت فترة الاشتراك")
+            )
+            for c_row in db.get_user_castles_summary(uid):
+                cid = str(c_row.get("castle_id") or "")
+                em = c_row.get("email")
+                if em:
+                    try:
+                        await bot_manager.stop_bot(em)
+                    except Exception:
+                        pass
+                if cid:
+                    stopped_cids.append(cid)
+                    cur_st = str(c_row.get("state") or "").strip().lower()
+                    preserved_state = cur_st if cur_st in ("pending", "rejected", "sealed", "banned") else "idle"
+                    db.upsert_castle_conn_state(
+                        castle_id=cid,
+                        conn_state="idle",
+                        state=preserved_state,
+                        status_message=stop_msg,
+                    )
+        except Exception:
+            pass
+    elif demoted:
         demoted_set = set(demoted)
         try:
             for c_row in db.get_user_castles_summary(uid):
@@ -2168,29 +1860,88 @@ async def admin_update_subscription(
         except Exception:
             pass
 
-    affected_cids = [*promoted, *demoted]
+    affected_cids = list({*promoted, *demoted, *stopped_cids})
     if affected_cids:
         _invalidate_ws_status_cache(affected_cids)
 
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid=uid,
-        action="update_subscription",
-        details={
-            "subscription_status": payload.subscription_status if payload else None,
-            "expires_at": payload.expires_at if payload else None,
-            "max_castles_allowed": payload.max_castles_allowed if payload else None,
-            "days": (payload.days if payload else None) or safe_days_param,
-            "plan_id": payload.plan_id if payload else None,
-            "plan_name": payload.plan_name if payload else None,
-            "promoted_castles": promoted,
-            "demoted_castles": demoted,
-        },
-    )
-
     updated = db.get_user(uid)
-    return {"status": "ok", "message": "تم تحديث الاشتراك بنجاح", "user": updated}
+    new_expires_at = (updated or {}).get("subscription_end")
+    new_max_castles = int((updated or {}).get("max_castles") or 0)
+    new_status = str((updated or {}).get("status") or "").strip().lower()
+    new_is_banned = bool((updated or {}).get("is_banned"))
+    parsed_tasks = db.parse_user_allowed_tasks((updated or {}).get("allowed_tasks"))
+    new_tasks_count = total_catalog_tasks if parsed_tasks is None else len(parsed_tasks)
+
+    # حساب فرق الأيام الفعلي بدقة لعرضه في سجل الأحداث
+    expiry_changed = False
+    days_delta: Optional[int] = None
+    try:
+        old_dt = db._parse_iso_utc(old_expires_at)
+        new_dt = db._parse_iso_utc(new_expires_at)
+        if old_dt != new_dt:
+            if old_dt is None or new_dt is None:
+                expiry_changed = bool(old_expires_at != new_expires_at)
+            elif abs((new_dt - old_dt).total_seconds()) >= 3600:
+                expiry_changed = True
+                if old_dt.year < 2090 and new_dt.year < 2090:
+                    days_delta = int(round((new_dt - old_dt).total_seconds() / 86400.0))
+    except Exception:
+        expiry_changed = bool(old_expires_at != new_expires_at)
+
+    ban_changed = (payload is not None and payload.is_banned is not None and new_is_banned != old_is_banned)
+    tasks_changed = ("allowed_tasks" in fields_set) and (old_parsed_tasks != parsed_tasks)
+    quota_changed = new_max_castles != old_max_castles
+    status_changed = new_status != old_status
+    other_sub_changed = expiry_changed or quota_changed or tasks_changed or status_changed
+
+    if ban_changed:
+        db.log_subscription_audit(
+            actor_uid=str(admin.get("uid") or ""),
+            actor_email=str(admin.get("email") or ""),
+            target_uid=uid,
+            action="ban_user" if new_is_banned else "unban_user",
+            details={
+                **target_snap,
+                "reason": str((payload.banned_reason if payload else "") or "").strip() if new_is_banned else "",
+                "stopped_castles_count": len(stopped_cids),
+                "promoted_castles": promoted,
+            },
+        )
+
+    if other_sub_changed or not ban_changed:
+        db.log_subscription_audit(
+            actor_uid=str(admin.get("uid") or ""),
+            actor_email=str(admin.get("email") or ""),
+            target_uid=uid,
+            action="update_subscription",
+            details={
+                **target_snap,
+                "subscription_status": payload.subscription_status if payload else None,
+                "old_status": old_status,
+                "new_status": new_status,
+                "expires_at": new_expires_at,
+                "old_expires_at": old_expires_at,
+                "new_expires_at": new_expires_at,
+                "expiry_changed": expiry_changed,
+                "days_delta": days_delta,
+                "max_castles_allowed": new_max_castles,
+                "old_max_castles": old_max_castles,
+                "new_max_castles": new_max_castles,
+                "days": (payload.days if payload else None) or safe_days_param,
+                "allowed_tasks_updated": tasks_changed,
+                "old_allowed_tasks_count": old_tasks_count,
+                "new_allowed_tasks_count": new_tasks_count,
+                "allowed_tasks_count": (None if saved_allowed_tasks is None else len(saved_allowed_tasks)) if "allowed_tasks" in fields_set else None,
+                "is_banned": new_is_banned,
+                "promoted_castles": promoted,
+                "demoted_castles": demoted,
+            },
+        )
+
+    if updated:
+        updated["allowed_tasks"] = parsed_tasks
+        updated["allowed_tasks_count"] = new_tasks_count
+    return {"status": "ok", "message": "تم تحديث بيانات المستخدم بنجاح", "user": updated}
 
 @app.post("/api/admin/users/{uid}/ban")
 @app.post("/api/admin/user/{uid}/ban")
@@ -2251,7 +2002,13 @@ async def admin_ban_user(
         actor_email=str(admin.get("email") or ""),
         target_uid=uid,
         action="ban_user" if effective_ban else "unban_user",
-        details={"reason": reason, "promoted_castles": promoted},
+        details={
+            "target_email": str(target.get("email") or ""),
+            "target_username": str(target.get("username") or ""),
+            "tenant_domain": str(target.get("tenant_domain") or ""),
+            "reason": reason,
+            "promoted_castles": promoted,
+        },
     )
 
     updated = db.get_user(uid)
@@ -2261,6 +2018,7 @@ async def admin_ban_user(
 @app.delete("/api/admin/user/{uid}")
 async def admin_delete_user(uid: str, admin: Dict[str, Any] = Depends(require_admin)):
     """حذف مستخدم بالكامل مع إيقاف بوتاته وتنظيف ارتباطات البروكسي الخاصة به وبقلاعه."""
+    target = db.get_user(uid)
     target_emails: List[str] = []
     try:
         user_castles = db.get_user_castles_summary(uid)
@@ -2276,6 +2034,20 @@ async def admin_delete_user(uid: str, admin: Dict[str, Any] = Depends(require_ad
         pass
 
     db.delete_user(uid)
+
+    if target:
+        db.log_subscription_audit(
+            actor_uid=str(admin.get("uid") or ""),
+            actor_email=str(admin.get("email") or ""),
+            target_uid=uid,
+            action="delete_user",
+            details={
+                "target_email": str(target.get("email") or ""),
+                "target_username": str(target.get("username") or ""),
+                "tenant_domain": str(target.get("tenant_domain") or ""),
+                "deleted_castles_count": len(target_emails),
+            },
+        )
 
     try:
         await engine.proxy_call("remove_user_bindings", {"user_id": uid, "emails": target_emails})
@@ -2304,7 +2076,13 @@ def admin_approve_user(
         actor_email=str(admin.get("email") or ""),
         target_uid=uid,
         action="approve_user",
-        details={"days": d, "max_castles": mc},
+        details={
+            "target_email": str(target.get("email") or ""),
+            "target_username": str(target.get("username") or ""),
+            "tenant_domain": str(target.get("tenant_domain") or ""),
+            "days": d,
+            "max_castles": mc,
+        },
     )
     updated = db.get_user(uid)
     return {"status": "ok", "message": "تمت الموافقة وتفعيل الباقة بنجاح", "user": updated}
@@ -2312,16 +2090,34 @@ def admin_approve_user(
 @app.post("/api/admin/users/approve-all")
 def admin_approve_all(admin: Dict[str, Any] = Depends(require_admin)):
     """الموافقة على جميع المستخدمين المعلقين وتفعيل الباقة التجريبية 3 أيام / 10 قلاع"""
+    approved_sample: List[str] = []
+    try:
+        with db.get_connection() as conn:
+            pend_rows = conn.execute(
+                "SELECT email, username FROM users WHERE status = 'pending' AND COALESCE(is_banned, 0) = 0 AND COALESCE(trial_used, 0) = 0 LIMIT 10"
+            ).fetchall()
+            for pr in pend_rows:
+                label = str(pr["username"] or pr["email"] or "").strip()
+                if label:
+                    approved_sample.append(label)
+    except Exception:
+        pass
+
     count = db.approve_all_pending_users(days=3, max_castles=10)
     if count:
         _invalidate_ws_status_cache()
-    db.log_subscription_audit(
-        actor_uid=str(admin.get("uid") or ""),
-        actor_email=str(admin.get("email") or ""),
-        target_uid="*",
-        action="approve_all_users",
-        details={"approved_count": count, "days": 3, "max_castles": 10},
-    )
+        db.log_subscription_audit(
+            actor_uid=str(admin.get("uid") or ""),
+            actor_email=str(admin.get("email") or ""),
+            target_uid="*",
+            action="approve_all_users",
+            details={
+                "approved_count": count,
+                "days": 3,
+                "max_castles": 10,
+                "approved_users_sample": approved_sample,
+            },
+        )
     return {"status": "ok", "approved_count": count}
 
 @app.post("/api/admin/castles/{castle_id}/approve")
@@ -2380,10 +2176,37 @@ async def admin_reject_castle(castle_id: str, reason: str = "", admin: Dict[str,
     )
     return {"status": "ok", "message": "تم رفض القلعة"}
 
+@app.get("/api/admin/subscription-logs")
 @app.get("/api/admin/audit-logs")
-def admin_audit_logs(limit: int = Query(100, ge=1, le=500), admin: Dict[str, Any] = Depends(require_admin)):
-    """جلب سجل تدقيق عمليات الاشتراكات وإجراءات الإدارة."""
-    return {"status": "ok", "logs": db.get_subscription_audit_logs(limit=min(max(limit, 1), 500))}
+def admin_audit_logs(
+    limit: int = Query(50, ge=1, le=200),
+    before_id: Optional[int] = Query(None, ge=1),
+    category: str = Query("all"),
+    search: str = Query(""),
+    admin: Dict[str, Any] = Depends(require_any_admin),
+):
+    """جلب سجل أحداث الاشتراكات المرقّم والغني بالتفاصيل (مع عزل عملاء مشرف التاجر)."""
+    allowed_domains: Optional[Set[str]] = None
+    if not is_super_admin(admin):
+        m_cfg = get_tenant_by_admin_email(str(admin.get("email") or ""))
+        if not m_cfg:
+            return {
+                "status": "ok",
+                "logs": [],
+                "counts": {"all": 0, "approve": 0, "update": 0, "ban": 0, "expired": 0, "register": 0, "delete": 0},
+                "has_more": False,
+                "next_before_id": None,
+            }
+        allowed_domains = {clean_domain(d) for d in (m_cfg.get("domains") or []) if d}
+
+    data = db.query_subscription_audit_logs(
+        limit=limit,
+        before_id=before_id,
+        category=category,
+        search=search,
+        allowed_domains=allowed_domains,
+    )
+    return {"status": "ok", **data}
 
 def _build_admin_live_bots_payload(use_meta_cache: bool = False) -> Dict[str, Any]:
     """بناء لقطة العمليات الحية من الذاكرة + ميتاداتا خفيفة بدون قراءة config/resources."""

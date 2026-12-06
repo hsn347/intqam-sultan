@@ -167,6 +167,19 @@ class HeroTrialTask(BaseTask):
         # ══════════════════════════════════════════════════════════════════════
         # الخطوة أ: فتح التحدي إذا لم يكن مفتوحاً
         if not trial_status:
+            # فحص مسبق بـ 0-Network مطابق لسورس اللعبة الرسمي (heroTrialMapView.lua:453-459 و heroTrialLevelInfo.lua:96-106):
+            # يمنع إرسال 1059/1 (REQ_HT_OPEN_TRIAL) إذا لم توجد أي قوات قتالية (ARMY_OPTYPE.ALL_ARMY == 0)
+            all_combat_soldiers = self._get_all_combat_soldiers_count()
+            if all_combat_soldiers <= 0:
+                self.log(
+                    "0-Network Pre-flight: No combat soldiers in castle or marches (ALL_ARMY=0). "
+                    "Skipping open trial to prevent err=35004."
+                )
+                return TaskResult.skip(
+                    "No combat soldiers available to open hero trial (0-Network)",
+                    exec_time=time.time() - start_time,
+                )
+
             self.log(f"Opening trial for map {target_map_id} (CMD 1059 / REQ 1)...")
             try:
                 open_resp = await self.safe_query(CMD_HT_MODULE, REQ_HT_OPEN_TRIAL, {"mapID": target_map_id})
@@ -189,6 +202,9 @@ class HeroTrialTask(BaseTask):
                 elif err == ERR_HT_TRIAL_POINT_NOT_ENOUGH:
                     self.log("Server reported trial points not enough.")
                     return TaskResult.skip("Trial points not enough on server", exec_time=time.time() - start_time)
+                elif err == ERR_HT_HAVE_NOT_SOLDIERS:
+                    self.log("Server reported no soldiers available to open trial (err=35004). Skipping.")
+                    return TaskResult.skip("No soldiers available on server (err=35004)", exec_time=time.time() - start_time)
                 else:
                     self.log(f"Failed to open trial (err={err}).")
                     return TaskResult.fail(f"Open trial failed: err={err}", exec_time=time.time() - start_time)
@@ -232,6 +248,52 @@ class HeroTrialTask(BaseTask):
         except Exception as e:
             self.log(f"Exception during stage attack: {e}")
             return TaskResult.fail(f"Trial attack exception: {e}", exec_time=time.time() - start_time)
+
+    def _get_all_combat_soldiers_count(self) -> int:
+        """
+        حساب إجمالي الجنود القتاليين للقلعة (ARMY_OPTYPE.ALL_ARMY) من الذاكرة الحية فقط (0-Network / Read-Only)
+        مطابقاً لـ heroTrialMapView.lua:453-459 و heroTrialLevelInfo.lua:96-106 و armyCtrl.lua:389-413:
+          - الجنود القتاليين داخل القلعة (armyCtrl.totalArmy بدون الفخاخ 801-899 وبدون الجرحى).
+          - + الجنود القتاليين المنطلقين حالياً في مسيرات القلعة (local_queues -> from.army / army).
+        """
+        total = sum(self.get_army_list(deduct_fighting=False).values())
+
+        own_queues: Any = None
+        mem_engine = getattr(self.conn, "memory_engine", None)
+        if mem_engine is not None and hasattr(mem_engine, "get_own_local_queues"):
+            try:
+                own_queues = mem_engine.get_own_local_queues()
+            except Exception:
+                own_queues = None
+        if own_queues is None:
+            init_data = getattr(self.conn, "init_data", {}) or {}
+            own_queues = init_data.get("local_queues")
+
+        q_list = (
+            list(own_queues.values())
+            if isinstance(own_queues, dict)
+            else (own_queues if isinstance(own_queues, list) else [])
+        )
+        for q in q_list:
+            if not isinstance(q, dict):
+                continue
+            from_box = q.get("from")
+            raw_army = from_box.get("army") if isinstance(from_box, dict) else q.get("army")
+            if isinstance(raw_army, list):
+                for item in raw_army:
+                    if not isinstance(item, dict):
+                        continue
+                    sid = item.get("id") or item.get("armyId")
+                    num = self._safe_int(item.get("num") or item.get("count"), 0)
+                    if num > 0 and self.is_army_id(sid):
+                        total += num
+            elif isinstance(raw_army, dict):
+                for k_sid, v_num in raw_army.items():
+                    num = self._safe_int(v_num, 0)
+                    if num > 0 and self.is_army_id(k_sid):
+                        total += num
+
+        return total
 
     def _get_minimal_soldiers(self, battle_data: Dict[str, Any], init_data: Dict[str, Any]) -> List[Dict[str, int]]:
         """

@@ -5,7 +5,6 @@ import { User, Lock, Eye, EyeOff, Check, Sparkles, Clock, Plus, Minus, Trash2, D
 import { updatePassword, EmailAuthProvider, reauthenticateWithCredential, updateProfile } from 'firebase/auth'
 import { useQueryClient } from '@tanstack/react-query'
 import { Layout } from '../components/layout/Layout'
-import { PackagesWalletSection } from '../components/settings/PackagesWalletSection'
 import { useAuth } from '../hooks/useAuth'
 import { useCastles } from '../hooks/useCastles'
 import { updateCastlesLoopIntervals } from '../lib/botApi'
@@ -27,14 +26,6 @@ export function SettingsPage() {
   const [showCurrent, setShowCurrent] = useState(false)
   const [showNew, setShowNew]         = useState(false)
   const [savingPw, setSavingPw]       = useState(false)
-
-  // التمرير التلقائي لقسم الباقات عند الفتح عبر /settings#packages
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.location.hash === '#packages') {
-      const el = document.getElementById('packages')
-      if (el) setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100)
-    }
-  }, [])
 
   // مزامنة الاسم تلقائياً عند تحديث كائن المستخدم
   useEffect(() => {
@@ -111,9 +102,6 @@ export function SettingsPage() {
           <h1 className="font-bold text-white text-xl sm:text-2xl settings-page-title">{t('settings.title')}</h1>
           <p className="mt-1 text-gray-500 text-xs sm:text-sm settings-page-desc">{t('settings.profileDesc')}</p>
         </div>
-
-        {/* Subscription Packages & Castle Distribution */}
-        <PackagesWalletSection userId={user?.uid} isAdmin={isAdmin} />
 
         {/* Profile section */}
         <div className="space-y-4 sm:space-y-6 p-4 sm:p-6 settings-profile-card glass-card">

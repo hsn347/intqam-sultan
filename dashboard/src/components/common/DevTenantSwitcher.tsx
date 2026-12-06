@@ -15,7 +15,7 @@ export function DevTenantSwitcher() {
     window.location.hostname === '127.0.0.1' ||
     window.location.hostname.includes('192.168.')
 
-  if (!isLocal) return null
+  if (!isLocal || MERCHANTS_CONFIG.length === 0) return null
 
   const { tenant } = useTenant()
 

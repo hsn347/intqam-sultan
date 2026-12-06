@@ -25,38 +25,23 @@ DEFAULT_TENANT: Dict[str, Any] = {
 }
 
 MERCHANTS_CONFIG: List[Dict[str, Any]] = [
-    {
-        "id": "nurjan",
-        "domains": ["nurjanbot.online", "www.nurjanbot.online"],
-        "brand_name": "Nurjan bot",
-        "default_language": "tr",
-        "admin_email": "nurjan12ddsw2@gmail.com",
-        "primary_color": "#d49835",
-        "logo_url": "/nurjan_logo.jpeg",
-        "tagline": "Nurjan Bot Dashboard",
-        "pwa_icons": {
-            "any_192": "/nurjan-pwa-192x192.png",
-            "any_512": "/nurjan-pwa-512x512.png",
-            "maskable_192": "/nurjan-maskable-192x192.png",
-            "maskable_512": "/nurjan-maskable-512x512.png",
-        },
-    },
-    {
-        "id": "sharkgo",
-        "domains": ["sharkgo.online", "www.sharkgo.online"],
-        "brand_name": "SHARK GO",
-        "default_language": "ar",
-        "admin_email": "ibraboths@gmail.com",
-        "primary_color": "#eab308",
-        "logo_url": "/logo.png?v=2",
-        "tagline": "بوت جمع الذهب والتطوير",
-        "pwa_icons": {
-            "any_192": "/pwa-192x192.png",
-            "any_512": "/pwa-512x512.png",
-            "maskable_192": "/pwa-maskable-192x192.png",
-            "maskable_512": "/pwa-maskable-512x512.png",
-        },
-    },
+    # أضف أي تاجر جديد هنا عند الحاجة بنفس البنية:
+    # {
+    #     "id": "example",
+    #     "domains": ["example.online", "www.example.online"],
+    #     "brand_name": "Example Bot",
+    #     "default_language": "ar",
+    #     "admin_email": "merchant_admin@gmail.com",
+    #     "primary_color": "#d49835",
+    #     "logo_url": "/logo.png?v=2",
+    #     "tagline": "Example Bot Dashboard",
+    #     "pwa_icons": {
+    #         "any_192": "/pwa-192x192.png",
+    #         "any_512": "/pwa-512x512.png",
+    #         "maskable_192": "/pwa-maskable-192x192.png",
+    #         "maskable_512": "/pwa-maskable-512x512.png",
+    #     },
+    # },
 ]
 
 

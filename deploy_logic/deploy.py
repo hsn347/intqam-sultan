@@ -429,7 +429,7 @@ _API_ONLY_FILES: Set[str] = {
 # ملفات مشتركة بين الـ API ومحرك البوتات: تتحدث ساخناً داخل المحرك + إعادة تشغيل سريعة (1ث) للـ API فقط (0% انقطاع قلاع)
 _SHARED_ENGINE_AND_API_FILES: Set[str] = {
     "core/database.py",
-    "core/packages.py",
+    "core/user_tasks.py",
     "core/tenants.py",
 }
 

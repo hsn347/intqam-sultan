@@ -4,9 +4,7 @@ import {
   fetchCastles, fetchCastle, createCastle, updateCastle,
   updateCastleCredentials, toggleCastleActive, deleteCastle,
   startBot, stopBot, stopUserBots, getWsBaseUrl, getWsAuthQuery,
-  fetchUserSubscriptionsWallet, fetchAdminUserSubscriptions, updateCastleSubscriptionsApi, updateSubscriptionCastlesApi,
 } from '../lib/botApi'
-import { useAuth } from './useAuth'
 import type { Castle, BotState, CastleConfig } from '../types'
 import { DEFAULT_CASTLE_CONFIG } from '../types'
 
@@ -668,8 +666,8 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
       return res.castle
     },
     onSuccess: (updatedCastle) => {
-      // دمج آمن يحمي حقول الباقات (allowed_tasks / packages / subscription_ids) من المسح إذا لم ترد في رد جزئي
-      const mergePreservingPackages = (prev: Castle | undefined, next: Castle | undefined): Castle => {
+      // دمج آمن يحمي حقل allowed_tasks من المسح إذا لم يرد في رد جزئي
+      const mergePreservingAccess = (prev: Castle | undefined, next: Castle | undefined): Castle => {
         const merged = {
           ...(prev || {}),
           ...(next || {}),
@@ -677,8 +675,6 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
         } as Castle
         if (next && next.allowed_tasks === undefined && prev && prev.allowed_tasks !== undefined) {
           merged.allowed_tasks = prev.allowed_tasks
-          merged.packages = prev.packages
-          merged.subscription_ids = prev.subscription_ids
         }
         return merged
       }
@@ -686,7 +682,7 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
       // 1. تحديث مباشر لكاش القلعة الفردية المتزامنة مع useCastle(userId, castleId)
       if (updatedCastle) {
         const prevSingle = qc.getQueryData<Castle>(['castle', userId, castleId])
-        const formatted = mergePreservingPackages(prevSingle, updatedCastle)
+        const formatted = mergePreservingAccess(prevSingle, updatedCastle)
         qc.setQueryData(['castle', userId, castleId], formatted)
         qc.setQueryData(['castle', castleId], formatted)
       } else {
@@ -701,7 +697,7 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
           const updatedPages = old.pages.map((page: any) => ({
             ...page,
             items: (page.items || []).map((c: Castle) =>
-              c.id === castleId ? mergePreservingPackages(c, updatedCastle) : c
+              c.id === castleId ? mergePreservingAccess(c, updatedCastle) : c
             ),
           }))
           const allItems = updatedPages.flatMap((p: any) => p.items)
@@ -710,7 +706,7 @@ export function useUpdateCastleConfig(userId: string, castleId: string) {
         }
         if (Array.isArray(old)) {
           const updatedArr = old.map((c: Castle) =>
-            c.id === castleId ? mergePreservingPackages(c, updatedCastle) : c
+            c.id === castleId ? mergePreservingAccess(c, updatedCastle) : c
           )
           saveCachedCastles(userId, updatedArr)
           return updatedArr
@@ -746,56 +742,6 @@ export function useBatchUpdateCastleConfigs(userId: string) {
   })
 }
 
-// ─── User package wallet ───────────────────────────────────
-export function useUserWallet(userId: string, enabled = true) {
-  const { user } = useAuth()
-  // المشرف الذي يعرض مستخدماً آخر يجلب محفظة ذلك المستخدم (لا محفظته الشخصية)
-  const viewingOther = Boolean(userId && user?.uid && user.uid !== userId)
-  return useQuery({
-    queryKey: ['user_wallet', userId],
-    queryFn: () => (viewingOther ? fetchAdminUserSubscriptions(userId) : fetchUserSubscriptionsWallet()),
-    staleTime: 15_000,
-    enabled: Boolean(userId) && Boolean(user?.uid) && enabled,
-  })
-}
-
-// ─── Assign / switch / detach multi-packages on a castle ───
-export function useUpdateCastleSubscriptions(userId: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async ({
-      castleId,
-      subscriptionIds,
-      requestedPackageIds,
-    }: {
-      castleId: string
-      subscriptionIds: number[]
-      requestedPackageIds?: string[]
-    }) => {
-      return await updateCastleSubscriptionsApi(castleId, subscriptionIds, requestedPackageIds)
-    },
-    onSuccess: (_data, vars) => {
-      qc.invalidateQueries({ queryKey: ['castles', userId] })
-      qc.invalidateQueries({ queryKey: ['castle', userId, vars.castleId] })
-      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
-    },
-  })
-}
-
-// ─── Bulk assign/update all castles for one subscription ───
-export function useUpdateSubscriptionCastles(userId: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ subId, castleIds }: { subId: number; castleIds: string[] }) => {
-      return await updateSubscriptionCastlesApi(subId, castleIds)
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['castles', userId] })
-      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
-    },
-  })
-}
-
 // ─── Add new castle ───────────────────────────────────────
 export function useAddCastle(userId: string) {
   const qc = useQueryClient()
@@ -803,26 +749,19 @@ export function useAddCastle(userId: string) {
     mutationFn: async ({
       email,
       password,
-      subscription_ids,
-      requested_package_ids,
     }: {
       email: string
       password: string
-      subscription_ids?: number[]
-      requested_package_ids?: string[]
     }) => {
       const res = await createCastle({
         email: email.trim(),
         password: password.trim(),
         config: DEFAULT_CASTLE_CONFIG as unknown as Record<string, unknown>,
-        subscription_ids,
-        requested_package_ids,
       })
       return { id: res.castle.id, isPending: !res.castle.is_active }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['castles', userId] })
-      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
       qc.invalidateQueries({ queryKey: ['user', userId] })
       qc.invalidateQueries({ queryKey: ['admin_users'] })
       qc.invalidateQueries({ queryKey: ['admin_stats'] })
@@ -884,7 +823,6 @@ export function useDeleteCastle(userId: string) {
         }
       })
       qc.invalidateQueries({ queryKey: ['castles', userId] })
-      qc.invalidateQueries({ queryKey: ['user_wallet', userId] })
       qc.invalidateQueries({ queryKey: ['user', userId] })
       qc.invalidateQueries({ queryKey: ['admin_users'] })
       qc.invalidateQueries({ queryKey: ['admin_stats'] })

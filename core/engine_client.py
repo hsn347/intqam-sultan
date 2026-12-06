@@ -358,7 +358,7 @@ class EngineRuntime:
     async def start_background_workers(self) -> None:
         if self._startup_resume_cids or os.path.exists(_AUTO_RESUME_FILE):
             self._auto_resume_task = asyncio.create_task(self._handle_auto_resume(), name="engine-auto-resume")
-        self._expiry_task = asyncio.create_task(self._package_expiry_watchdog(), name="engine-package-expiry")
+        self._expiry_task = asyncio.create_task(self._subscription_expiry_watchdog(), name="engine-subscription-expiry")
 
     async def shutdown(self) -> None:
         log.info("🛑 [Engine] يستعد للإغلاق — إيقاف جميع البوتات النشطة بأمان...")
@@ -820,11 +820,12 @@ class EngineRuntime:
             self.deploying_cids.clear()
             self.deploying_emails.clear()
 
-    async def _package_expiry_watchdog(self) -> None:
+    async def _subscription_expiry_watchdog(self) -> None:
+        last_prune_mono = 0.0
         while True:
             try:
                 await asyncio.sleep(60.0)
-                stopped_targets = await asyncio.to_thread(db.expire_due_castle_subscriptions)
+                stopped_targets = await asyncio.to_thread(db.expire_due_user_subscriptions)
                 if stopped_targets:
                     for t in stopped_targets:
                         em = t.get("email")
@@ -834,10 +835,18 @@ class EngineRuntime:
                             except Exception:
                                 pass
                     self._invalidate([t["castle_id"] for t in stopped_targets if t.get("castle_id")])
+
+                # تنظيف تلقائي مزدوج لسجل الأحداث (180 يوماً / حد أقصى 10,000 سجل) مرة كل 24 ساعة
+                now_mono = time.monotonic()
+                if last_prune_mono == 0.0 or (now_mono - last_prune_mono) >= 86400.0:
+                    last_prune_mono = now_mono
+                    deleted_old = await asyncio.to_thread(db.prune_old_subscription_audit_logs, 180, 10000)
+                    if deleted_old > 0:
+                        log.info(f"🧹 [AuditLog] تم تنظيف {deleted_old} سجل أحداث قديم/زائد تلقائياً.")
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                log.warning(f"⚠️ خطأ في مراقب انتهاء الباقات: {exc}")
+                log.warning(f"⚠️ خطأ في مراقب انتهاء الاشتراكات: {exc}")
 
     # ── أوامر النشر والتشغيل الجماعي ──────────────────────────────
 

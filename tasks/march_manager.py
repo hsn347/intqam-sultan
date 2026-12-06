@@ -3358,7 +3358,7 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                 else:
                     req_feat = p_key
                 if req_feat not in allowed_mm:
-                    self.log(f"🔒 [MarchManager -> {p_label}] تم التخطي (غير مشمولة في باقة القلعة الحالية).")
+                    self.log(f"🔒 [MarchManager -> {p_label}] تم التخطي (غير متاحة في اشتراكك الحالي).")
                     continue
 
             # 2) فحص الأهلية الخاصة بالقلعة من الذاكرة الحية (0-Network)

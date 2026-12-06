@@ -4,7 +4,6 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { ArrowRight, ArrowLeft } from 'lucide-react'
 import { Layout } from '../components/layout/Layout'
 import { TaskTabContent } from '../components/accounts/TaskTabContent'
-import { CastlePackagesPicker } from '../components/accounts/CastlePackagesPicker'
 import { ResourceBar } from '../components/accounts/ResourceBar'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { CastleAvatar, type CastleVisualStatus } from '../components/common/CastleAvatar'
@@ -76,7 +75,6 @@ export function CastleDetailPage() {
                     state={bot.state}
                     label={bot.state === 'sealed' ? t('status.castleSealed', 'محظور من اللعبة') : t(`status.${bot.state}`)}
                   />
-                  <CastlePackagesPicker castle={castle} userId={uid} />
                 </div>
                 <div className="mt-1 text-gray-500 dark:text-gray-400 text-sm">{castle.email}</div>
                 <div className="flex items-center gap-4 mt-2 text-gray-600 dark:text-gray-400 text-sm">

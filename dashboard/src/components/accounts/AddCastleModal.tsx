@@ -1,12 +1,9 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useQuery } from '@tanstack/react-query'
-import { X, Plus, Loader2, Mail, Sparkles, Eye, EyeOff, Package, Check } from 'lucide-react'
+import { X, Plus, Loader2, Mail, Sparkles, Eye, EyeOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { useAuth } from '../../hooks/useAuth'
-import { useAddCastle, useUserWallet } from '../../hooks/useCastles'
-import { fetchPackages, getLocalizedPkgName } from '../../lib/botApi'
+import { useAddCastle } from '../../hooks/useCastles'
 import { localizeApiError } from '../../lib/localize'
 import toast from 'react-hot-toast'
 
@@ -17,63 +14,20 @@ interface AddCastleModalProps {
 }
 
 export function AddCastleModal({ isOpen, onClose, userId }: AddCastleModalProps) {
-  const { t, i18n } = useTranslation()
-  const { user } = useAuth()
-  const isSuperAdmin = user?.role === 'admin' || user?.email?.trim().toLowerCase() === 'ibraboths@gmail.com'
+  const { t } = useTranslation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [selectedSubIds, setSelectedSubIds] = useState<number[]>([])
-  const [selectedReqPkgIds, setSelectedReqPkgIds] = useState<string[]>([])
   const emailRef = useRef<HTMLInputElement>(null)
 
   const addCastleMutation = useAddCastle(userId)
-  const { data: wallet = [] } = useUserWallet(userId, isOpen && !isSuperAdmin && Boolean(userId))
-  const { data: catalogPackages = [] } = useQuery({
-    queryKey: ['packages_public'],
-    queryFn: () => fetchPackages(false),
-    staleTime: 120_000,
-    enabled: isOpen && !isSuperAdmin,
-  })
 
-  const availableSubs = useMemo(
-    () => wallet.filter(w => w.is_valid && w.free_castles > 0),
-    [wallet]
-  )
-  const availablePkgIds = useMemo(
-    () => new Set(availableSubs.map(s => s.package_id)),
-    [availableSubs]
-  )
-  const reservableCatalogPackages = useMemo(
-    () => catalogPackages.filter(p => !availablePkgIds.has(p.id)),
-    [catalogPackages, availablePkgIds]
-  )
-
-  // Focus email on open & pre-select first available package (if user has one)
+  // Focus email on open
   useEffect(() => {
     if (isOpen) {
       setTimeout(() => emailRef.current?.focus(), 80)
-      if (availableSubs.length > 0 && selectedSubIds.length === 0 && selectedReqPkgIds.length === 0) {
-        setSelectedSubIds([availableSubs[0].id])
-      }
     }
-  }, [isOpen, availableSubs.length])
-
-  const toggleSubId = (subId: number, pkgId: string) => {
-    setSelectedSubIds(prev => {
-      if (prev.includes(subId)) return prev.filter(x => x !== subId)
-      const samePkg = availableSubs.find(s => s.package_id === pkgId && prev.includes(s.id))
-      const base = samePkg ? prev.filter(x => x !== samePkg.id) : prev
-      return [...base, subId]
-    })
-    setSelectedReqPkgIds(prev => prev.filter(id => id !== pkgId))
-  }
-
-  const toggleReqPkgId = (pkgId: string) => {
-    setSelectedReqPkgIds(prev =>
-      prev.includes(pkgId) ? prev.filter(id => id !== pkgId) : [...prev, pkgId]
-    )
-  }
+  }, [isOpen])
 
   // Close on Escape
   useEffect(() => {
@@ -95,8 +49,6 @@ export function AddCastleModal({ isOpen, onClose, userId }: AddCastleModalProps)
       const result = await addCastleMutation.mutateAsync({
         email: email.trim(),
         password,
-        subscription_ids: selectedSubIds.length > 0 ? selectedSubIds : undefined,
-        requested_package_ids: selectedReqPkgIds.length > 0 ? selectedReqPkgIds : undefined,
       })
 
       if (result.isPending) {
@@ -111,8 +63,6 @@ export function AddCastleModal({ isOpen, onClose, userId }: AddCastleModalProps)
       setEmail('')
       setPassword('')
       setShowPassword(false)
-      setSelectedSubIds([])
-      setSelectedReqPkgIds([])
       onClose()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : t('common.error')
@@ -125,8 +75,6 @@ export function AddCastleModal({ isOpen, onClose, userId }: AddCastleModalProps)
     setEmail('')
     setPassword('')
     setShowPassword(false)
-    setSelectedSubIds([])
-    setSelectedReqPkgIds([])
     onClose()
   }
 
@@ -271,64 +219,6 @@ export function AddCastleModal({ isOpen, onClose, userId }: AddCastleModalProps)
                       </button>
                     </div>
                   </div>
-
-                  {/* Package Selection (Available wallet slots + pre-select desired packages when not available yet) */}
-                  {!isSuperAdmin && (availableSubs.length > 0 || reservableCatalogPackages.length > 0) && (
-                    <div className="mb-5 space-y-2">
-                      <label className="flex items-center gap-1.5 font-semibold text-gray-700 dark:text-gray-300 text-xs">
-                        <Package size={13} className="text-emerald-500" />
-                        <span>{t('packages.chooseForNewCastle')}</span>
-                      </label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {availableSubs.map(sub => {
-                          const on = selectedSubIds.includes(sub.id)
-                          return (
-                            <button
-                              key={`sub-${sub.id}`}
-                              type="button"
-                              onClick={() => toggleSubId(sub.id, sub.package_id)}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-                                on
-                                  ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-gray-100 dark:bg-white/5 border-gray-200 dark:border-white/10 text-gray-600 dark:text-gray-300'
-                              }`}
-                            >
-                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: sub.package_color }} />
-                              <span>{getLocalizedPkgName(sub, i18n.language)}</span>
-                              <span className="font-mono text-[10px] opacity-75">({sub.free_castles})</span>
-                              {on && <Check size={12} />}
-                            </button>
-                          )
-                        })}
-
-                        {reservableCatalogPackages.map(pkg => {
-                          const on = selectedReqPkgIds.includes(pkg.id)
-                          return (
-                            <button
-                              key={`req-${pkg.id}`}
-                              type="button"
-                              onClick={() => toggleReqPkgId(pkg.id)}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border border-dashed cursor-pointer transition-colors ${
-                                on
-                                  ? 'bg-slate-900/[0.06] dark:bg-white/10 border-slate-500/60 dark:border-white/35 text-slate-800 dark:text-white'
-                                  : 'bg-transparent border-gray-300/80 dark:border-white/15 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'
-                              }`}
-                            >
-                              <span className="w-2 h-2 rounded-full shrink-0 opacity-80" style={{ backgroundColor: pkg.color }} />
-                              <span>{getLocalizedPkgName(pkg, i18n.language)}</span>
-                              {on && <Check size={12} />}
-                            </button>
-                          )
-                        })}
-                      </div>
-
-                      {selectedReqPkgIds.length > 0 && (
-                        <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
-                          {t('packages.reserveSectionHint')}
-                        </p>
-                      )}
-                    </div>
-                  )}
 
                   {/* ─ Divider ─ */}
                   <div className="bg-gray-200 dark:bg-white/8 mb-5 h-[1px] edit-modal-divider" />

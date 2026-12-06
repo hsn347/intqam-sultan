@@ -9,7 +9,6 @@ import { clsx } from 'clsx'
 import toast from 'react-hot-toast'
 import { ResourceBar } from './ResourceBar'
 import { TaskTabContent } from './TaskTabContent'
-import { CastlePackagesPicker } from './CastlePackagesPicker'
 import { ConfirmStopModal } from './ConfirmStopModal'
 import { CastleAvatar, getCastleSkinSrc, type CastleVisualStatus } from '../common/CastleAvatar'
 import { Castle, BotState } from '../../types'
@@ -25,7 +24,6 @@ export interface CastleCardProps {
   onEdit?: (castle: Castle) => void
   onSetBatchTemplate?: (castleId: string) => void
   isPending?: boolean
-  hasActiveWallet?: boolean
   isExpanded?: boolean
   onToggleExpand?: (id?: string) => void
   isStopAllPending?: boolean
@@ -39,7 +37,6 @@ function CastleCardInner({
   onEdit,
   onSetBatchTemplate,
   isPending,
-  hasActiveWallet,
   isExpanded,
   onToggleExpand,
   isStopAllPending,
@@ -464,8 +461,6 @@ function CastleCardInner({
                 </span>
               )}
 
-              <CastlePackagesPicker castle={castle} userId={userId} hasActiveWallet={hasActiveWallet} />
-
               {info.vip_level > 0 && (
                 <span className="flex items-center gap-1 bg-amber-500/15 px-1.5 py-0.5 border border-amber-500/35 rounded-md font-bold text-[10px] text-amber-700 dark:text-amber-300 castle-vip-badge">
                   <Crown size={10} className="text-amber-600 dark:text-amber-400" />
@@ -636,17 +631,13 @@ function CastleCardInner({
               <span>{t('accounts.lockedExpired')}</span>
             </button>
           ) : isPending || liveState === 'pending' ? (
-            (castle.packages || []).length === 0 && castle.allowed_tasks !== null ? (
-              <CastlePackagesPicker castle={castle} userId={userId} triggerVariant="pendingBtn" hasActiveWallet={hasActiveWallet} />
-            ) : (
-              <span
-                onClick={e => e.stopPropagation()}
-                className="flex sm:flex-initial flex-1 justify-center items-center gap-1 bg-amber-50 dark:bg-yellow-500/10 px-3 py-2 sm:py-1.5 border border-amber-300 dark:border-yellow-500/30 rounded-xl sm:rounded-lg font-semibold text-amber-800 dark:text-yellow-400 text-xs cursor-not-allowed"
-              >
-                <Clock size={13} />
-                {t('status.pending')}
-              </span>
-            )
+            <span
+              onClick={e => e.stopPropagation()}
+              className="flex sm:flex-initial flex-1 justify-center items-center gap-1 bg-amber-50 dark:bg-yellow-500/10 px-3 py-2 sm:py-1.5 border border-amber-300 dark:border-yellow-500/30 rounded-xl sm:rounded-lg font-semibold text-amber-800 dark:text-yellow-400 text-xs cursor-not-allowed"
+            >
+              <Clock size={13} />
+              {t('status.pending')}
+            </span>
           ) : isPasswordError ? (
             <button
               type="button"

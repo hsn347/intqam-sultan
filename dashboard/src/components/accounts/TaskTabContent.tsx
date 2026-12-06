@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { Plus, Minus, Trash2, Check, RotateCcw, Loader2, SlidersHorizontal, Edit3, Lock } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Toggle } from '../ui/Toggle'
 import { TaskTabs, TABS } from './TaskTabs'
-import { useUpdateCastleConfig, useUserWallet } from '../../hooks/useCastles'
-import { updateCastle, fetchPackages, getLocalizedPkgName } from '../../lib/botApi'
+import { useUpdateCastleConfig } from '../../hooks/useCastles'
+import { updateCastle } from '../../lib/botApi'
 import type { Castle, TaskTab, CastleConfig, StaminaConfig } from '../../types'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
@@ -272,30 +271,28 @@ function ResCard({ img, label, selected, onClick, iconSize = 20 }: { img: string
   )
 }
 
-// خريطة ربط معرّفات البطاقات بالأسماء الرسمية للمهام داخل نظام الباقات
-const CARD_ID_TO_PACKAGE_KEY: Record<string, string> = {
+// خريطة ربط معرّفات البطاقات بالأسماء الرسمية للمهام في صلاحيات المستخدم
+const CARD_ID_TO_TASK_KEY: Record<string, string> = {
   combat_monsters: 'hunt_monsters_normal',
   combat_nebula: 'hunt_monsters_nebula',
   combat_ruins: 'explore_ruins',
   combat_treasure_escort: 'treasure_escort',
 }
 
-// ─── Task Accordion Context (قائمة منسدلة أحادية + صلاحيات الباقات O(1)) ──
+// ─── Task Accordion Context (قائمة منسدلة أحادية + صلاحيات مهام المستخدم O(1)) ──
 interface TaskAccordionContextValue {
   expandedTaskId: string | null
   toggleTask: (id: string) => void
   allowedTasks: Set<string> | null
-  unlockHints: Record<string, string>
 }
 
 const TaskAccordionContext = React.createContext<TaskAccordionContextValue>({
   expandedTaskId: null,
   toggleTask: () => {},
   allowedTasks: null,
-  unlockHints: {},
 })
 
-/** صف مهمة متوافق مع الجوال: التفعيل منفصل عن فتح الخيارات + شارة ملخص ذكية + قفل الباقة */
+/** صف مهمة متوافق مع الجوال: التفعيل منفصل عن فتح الخيارات + شارة ملخص ذكية + قفل الاشتراك */
 function TaskRow({
   id, img, emoji, label, desc, summary, summaryTone = 'default', enabled, onToggle, children, comingSoon = true, badge, alwaysOpen = false, openWithToggle = false,
 }: {
@@ -305,12 +302,11 @@ function TaskRow({
   children?: React.ReactNode; comingSoon?: boolean; badge?: React.ReactNode; alwaysOpen?: boolean; openWithToggle?: boolean;
 }) {
   const { t } = useTranslation()
-  const { expandedTaskId, toggleTask, allowedTasks, unlockHints } = React.useContext(TaskAccordionContext)
+  const { expandedTaskId, toggleTask, allowedTasks } = React.useContext(TaskAccordionContext)
   const taskId = id || label
-  const pkgKey = id ? (CARD_ID_TO_PACKAGE_KEY[id] || id) : ''
-  const isPkgLocked = Boolean(!comingSoon && allowedTasks !== null && pkgKey && !allowedTasks.has(pkgKey))
-  const isBlocked = comingSoon || isPkgLocked
-  const lockPkgName = isPkgLocked ? unlockHints[pkgKey] : undefined
+  const taskPermKey = id ? (CARD_ID_TO_TASK_KEY[id] || id) : ''
+  const isTaskLocked = Boolean(!comingSoon && allowedTasks !== null && taskPermKey && !allowedTasks.has(taskPermKey))
+  const isBlocked = comingSoon || isTaskLocked
   const hasOptions = Boolean(children)
   const isAccordion = hasOptions && !alwaysOpen && !openWithToggle
   const isOpen = hasOptions && !isBlocked && (alwaysOpen || (openWithToggle ? enabled : expandedTaskId === taskId))
@@ -332,7 +328,7 @@ function TaskRow({
           : (isOpen ? '1.5px solid rgba(255,255,255,0.14)' : '1px solid rgba(255,255,255,0.08)'),
         borderRadius: '12px',
         overflow: 'hidden',
-        opacity: isPkgLocked ? 0.68 : 1,
+        opacity: isTaskLocked ? 0.68 : 1,
       }}
     >
       <div
@@ -387,16 +383,12 @@ function TaskRow({
                   {t('tasks.comingSoon', 'قريباً')}
                 </span>
               )}
-              {isPkgLocked && (
+              {isTaskLocked && (
                 <span
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 select-none"
                 >
                   <Lock size={10} />
-                  <span>
-                    {lockPkgName
-                      ? t('packages.unlockWithPkg', { pkg: lockPkgName })
-                      : t('packages.lockedShort')}
-                  </span>
+                  <span>{t('tasks.lockedInSubscription')}</span>
                 </span>
               )}
             </div>
@@ -464,7 +456,7 @@ function TaskRow({
           )}
 
           <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center' }}>
-            <Toggle value={isPkgLocked ? false : enabled} onChange={onToggle} disabled={isBlocked} size="sm" />
+            <Toggle value={isTaskLocked ? false : enabled} onChange={onToggle} disabled={isBlocked} size="sm" />
           </div>
         </div>
       </div>
@@ -3622,51 +3614,19 @@ function TaskTabContentInner({
    !cfg.march_manager.resource_help.target_y || cfg.march_manager.resource_help.target_y <= 0)
 )
 
-  // صلاحيات المهام وفق اتحاد باقات القلعة الفعّالة (Fail-Closed للمستخدم العادي + اتحاد المحفظة في وضع الجماعي)
-  const isAdminUnlimited = castle.allowed_tasks === null
-  const { data: userWallet = [] } = useUserWallet(userId, isBatchMode && !isAdminUnlimited && Boolean(userId))
-
+  // صلاحيات المهام المحددة للمستخدم من لوحة المشرف (null = جميع الـ 29 مهمة مفتوحة)
   const allowedTasksSet = useMemo(() => {
-    if (isAdminUnlimited) return null
-    if (isBatchMode) {
-      const union = new Set<string>()
-      for (const sub of userWallet) {
-        if (sub.is_valid) {
-          for (const tk of sub.allowed_tasks || []) union.add(tk)
-        }
-      }
-      return union
-    }
+    if (castle.allowed_tasks === null || castle.allowed_tasks === undefined) return null
     return new Set<string>(Array.isArray(castle.allowed_tasks) ? castle.allowed_tasks : [])
-  }, [isAdminUnlimited, isBatchMode, userWallet, castle.allowed_tasks])
-
-  const { data: publicPackages = [] } = useQuery({
-    queryKey: ['packages_public'],
-    queryFn: () => fetchPackages(false),
-    staleTime: 120_000,
-    enabled: allowedTasksSet !== null,
-  })
-
-  const unlockHints = useMemo(() => {
-    const map: Record<string, string> = {}
-    if (!allowedTasksSet) return map
-    for (const pkg of publicPackages) {
-      const pName = getLocalizedPkgName(pkg, i18n.language)
-      for (const tk of pkg.allowed_tasks || []) {
-        if (!map[tk]) map[tk] = pName
-      }
-    }
-    return map
-  }, [allowedTasksSet, publicPackages, i18n.language])
+  }, [castle.allowed_tasks])
 
   const accordionCtxValue = useMemo(
     () => ({
       expandedTaskId,
       toggleTask: toggleTaskAccordion,
       allowedTasks: allowedTasksSet,
-      unlockHints,
     }),
-    [expandedTaskId, allowedTasksSet, unlockHints]
+    [expandedTaskId, allowedTasksSet]
   )
 
       return (

@@ -877,21 +877,16 @@ class BuildingTask(BaseTask):
     def calculate_max_build_slots(self) -> int:
         """
         تحديد السعة القصوى لطوابير البناء للحساب (1 أو 2 طابور) بدقة من الذاكرة الحية (0-Network):
-        1. VIP >= 2 يمنح الطابور الثاني (1201) فقط إذا كان VIP سارياً ومفعلاً (vipEndTime > 0 و vipEndTime > time.time()).
-        2. استئجار الطابور 1201 ساري المفعول في cityCtrl.queue["1201"] (starttime + totaltime > time.time()).
-        3. وجود طابور 1201 نشط يبني بالفعل في queueCtrl["1201"] (remain_time > 0 و bid محدد).
-        4. وجود طابور 1201 نشط يبني بالفعل في self.active_queues["1201"] (remain_time > 0 و bid محدد).
-        5. عند انتهاء VIP وعدم توفر استئجار أو بناء نشط في 1201، ترجع 1 بدقة.
+        مطابق لدالة buildLogic.getIdleBuildQueue() (buildLogic.lua:986-1000) و cityCtrl.lua:820-831:
+        - الـ VIP لا يمنح طابور بناء ثانياً في أي مستوى (effectType=71 خاص بالبطاقات المدفوعة وتنعكس تلقائياً في cityCtrl.queue["1201"]).
+        1. استئجار/بطاقة الطابور 1201 سارية المفعول في cityCtrl.queue["1201"] (starttime + totaltime > time.time()).
+        2. وجود طابور 1201 نشط يبني بالفعل في queueCtrl["1201"] (remain_time > 0 و bid محدد).
+        3. وجود طابور 1201 نشط يبني بالفعل في self.active_queues["1201"] (remain_time > 0 و bid محدد).
+        4. خلاف ذلك، السعة هي طابور واحد مجاني فقط (1200).
         """
         now_ts = time.time()
 
-        # 1. فحص الـ VIP وسريانه من lordInfoCtrl.vip (vip.lua:701 / buffDef.lua:62: امتياز FREE_SECOND_BUILD_QUEUE يبدأ من VIP >= 14 فقط)
-        vip_active, vip_lv = self._is_vip_active()
-        if vip_active and vip_lv >= 14:
-            self.max_build_slots = 2
-            return 2
-
-        # 2. فحص استئجار الطابور 1201 في cityCtrl.queue
+        # 1. فحص استئجار/بطاقة الطابور 1201 السارية في cityCtrl.queue (المصدر الرسمي الوحيد في buildLogic.lua:992)
         city = self._get_city_ctrl()
         q_dict = city.get("queue", {}) if isinstance(city, dict) else {}
         if isinstance(q_dict, dict) and "1201" in q_dict:

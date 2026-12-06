@@ -8,15 +8,10 @@
     <script>
       (function() {
         try {
-          var h = window.location.hostname.toLowerCase().replace(/^www\./, '');
-          var params = new URLSearchParams(window.location.search);
-          var qTenant = (params.get('tenant') || '').toLowerCase().trim();
-          var isNurjan = qTenant === 'nurjan' || h.indexOf('nurjan') !== -1;
-          var isShark = qTenant === 'sharkgo' || h.indexOf('sharkgo') !== -1;
-          var brand = isNurjan ? 'Nurjan bot' : (isShark ? 'SHARK GO' : 'IBRA BOT');
-          var favicon = isNurjan ? '/nurjan-pwa-192x192.png' : '/favicon.png';
-          var appleIcon = isNurjan ? '/nurjan-apple-touch-icon.png' : '/apple-touch-icon.png';
-          var color = isNurjan ? '#d49835' : (isShark ? '#eab308' : '#10b981');
+          var brand = 'IBRA BOT';
+          var favicon = '/favicon.png';
+          var appleIcon = '/apple-touch-icon.png';
+          var color = '#10b981';
 
           document.title = brand;
           var appName = document.querySelector('meta[name="application-name"]');

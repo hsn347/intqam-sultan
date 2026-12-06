@@ -51,7 +51,7 @@ RED_LINE_MODULES: Set[str] = {
 # الوحدات الأساسية المدعومة للتحديث الساخن المحمي
 ALLOWED_CORE_MODULES: Dict[str, str] = {
     "core.database": os.path.join(_CORE_DIR, "database.py"),
-    "core.packages": os.path.join(_CORE_DIR, "packages.py"),
+    "core.user_tasks": os.path.join(_CORE_DIR, "user_tasks.py"),
     "core.castle_skin": os.path.join(_CORE_DIR, "castle_skin.py"),
     "core.tenants": os.path.join(_CORE_DIR, "tenants.py"),
     "core.live_memory": os.path.join(_CORE_DIR, "live_memory.py"),
@@ -475,7 +475,7 @@ def reload_modules(
         touched_mod_names: List[str] = []
         core_pre_order = [
             "core.database",
-            "core.packages",
+            "core.user_tasks",
             "core.castle_skin",
             "core.tenants",
             "proxy.proxy_manager",
@@ -535,8 +535,8 @@ def reload_modules(
                 db_mod.init_db()
                 reloaded_list.append("core.database")
 
-            # (ب) الوحدات النقية عبر التحديث الذري المعزول (packages, castle_skin, tenants)
-            for pure_name in ("core.packages", "core.castle_skin", "core.tenants"):
+            # (ب) الوحدات النقية عبر التحديث الذري المعزول (user_tasks, castle_skin, tenants)
+            for pure_name in ("core.user_tasks", "core.castle_skin", "core.tenants"):
                 if pure_name in want_core:
                     _atomic_exec_update_module(pure_name, ALLOWED_CORE_MODULES[pure_name])
                     reloaded_list.append(pure_name)

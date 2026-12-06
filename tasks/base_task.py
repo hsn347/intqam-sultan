@@ -292,6 +292,26 @@ RESOURCE_CATALOG: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# حدود الاستخدام القصوى للطلب الواحد (useMax) لصناديق الموارد من ملف اللعبة الرسمي item.lua (itemLogic.lua:22-31)
+# الصناديق الـ 53 غير المدرجة هنا سقفها الرسمي 9999
+DEFAULT_RESOURCE_BOX_USE_MAX: int = 9999
+RESOURCE_BOX_USE_MAX: Dict[int, int] = {
+    **{bid: 10 for bid in (
+        100309, 100509, 100609, 110003, 110016, 110103, 110112, 110113, 110116, 110117,
+        110203, 110210, 110211, 110216, 110217, 110303, 110310, 110311, 110315, 110317,
+    )},
+    **{bid: 99 for bid in (
+        100208, 100209, 100308, 100508, 100608, 110006, 110012, 110013, 110017, 110106, 110206, 110306,
+    )},
+    **{bid: 300 for bid in (
+        100207, 100307, 100507, 100607, 110011, 110111, 110205, 110305,
+    )},
+    **{bid: 999 for bid in (
+        100205, 100206, 100305, 100306, 100505, 100506, 100605, 100606,
+        102703, 102704, 102705, 102706, 110603, 110604, 110605, 110606, 110607, 110608,
+    )},
+}
+
 # ═════════════════════════════════════════════════════════════════════════
 # جداول وثوابت قاعة القيادة الرسمية للعبة (Command Hall Standards)
 # ═════════════════════════════════════════════════════════════════════════
@@ -4843,24 +4863,30 @@ class BaseTask(ABC):
                         continue
 
                     needed_count = math.ceil(deficit / box_val)
-                    use_count = min(available_count, needed_count)
-                    if use_count <= 0:
+                    remaining_to_use = min(available_count, needed_count)
+                    if remaining_to_use <= 0:
                         continue
 
-                    # إرسال طلب استهلاك رسمي للسيرفر (CMD 1004 / SubCMD 2)
-                    payload = {"itemID": box_id, "count": use_count}
-                    resp = await self.safe_query("1004", "2", payload)
+                    batch_limit = RESOURCE_BOX_USE_MAX.get(int(box_id), DEFAULT_RESOURCE_BOX_USE_MAX)
+                    while remaining_to_use > 0 and deficit > 0:
+                        batch_count = min(remaining_to_use, batch_limit)
+                        # إرسال طلب استهلاك رسمي للسيرفر (CMD 1004 / SubCMD 2) ضمن سقف useMax الرسمي
+                        payload = {"itemID": box_id, "count": batch_count}
+                        resp = await self.safe_query("1004", "2", payload)
 
-                    # التحقق الصارم من نجاح الطلب (يعتمد تحديث الحقيبة والموارد على إشعارات NOTIFY_BACKPACK و NOTIFY_CITY الرسمية)
-                    if self._is_resp_ok(resp):
-                        gained = use_count * box_val
-                        total_opened += gained
-                        opened_here += gained
-                        deficit = max(0, deficit - gained)
-                        self.log(
-                            f"✅ [ensure_resources] تم استهلاك {use_count}x صندوق {res_name} ({box_kind}) "
-                            f"[ID: {box_id} | +{gained:,}]. العجز المتبقي: {deficit:,}."
-                        )
+                        # التحقق الصارم من نجاح الطلب (يعتمد تحديث الحقيبة والموارد على إشعارات NOTIFY_BACKPACK و NOTIFY_CITY الرسمية)
+                        if self._is_resp_ok(resp):
+                            gained = batch_count * box_val
+                            total_opened += gained
+                            opened_here += gained
+                            deficit = max(0, deficit - gained)
+                            remaining_to_use -= batch_count
+                            self.log(
+                                f"✅ [ensure_resources] تم استهلاك {batch_count}x صندوق {res_name} ({box_kind}) "
+                                f"[ID: {box_id} | +{gained:,}]. العجز المتبقي: {deficit:,}."
+                            )
+                        else:
+                            break
 
                 return opened_here
 

@@ -1156,6 +1156,15 @@ class LiveMemoryEngine:
                 except Exception as exc:
                     errors.append(f"cmd_2056_handling: {exc}")
 
+            if cmd in ("2015", "onemt_2015") and subcmd == "5" and str(raw_err or "").strip() == "620011":
+                try:
+                    if self._handle_cmd_2015_5_already_helped(packet):
+                        if "allianceTreasureCtrl" not in merged_controllers:
+                            merged_controllers.append("allianceTreasureCtrl")
+                        controller_status = "merged"
+                except Exception as exc:
+                    errors.append(f"cmd_2015_5_handling: {exc}")
+
             if not is_err_packet and cmd in ("1006", "onemt_1006") and subcmd == "1000":
                 try:
                     self._handle_map_sync_rsp(packet)
@@ -1596,6 +1605,27 @@ class LiveMemoryEngine:
                             k_info["newNum"] = 0
                             updated = True
         return updated
+
+    def _handle_cmd_2015_5_already_helped(self, packet: Dict[str, Any]) -> bool:
+        """
+        Handles CMD 2015/5 (REQ_ALLIANCE_TREASURE_HELP_OTHER) error 620011
+        (Err_ALLIANCE_TREASURE_ALREADY_HELPED) matching allianceTreasureCtrl.lua:198-203:
+        replaces allianceTreasureCtrl.canHelpList with the fresh snapshot returned by server.
+        """
+        data_obj = packet.get("data") if isinstance(packet.get("data"), dict) else {}
+        rsp = data_obj.get("rspdata") if isinstance(data_obj.get("rspdata"), dict) else packet.get("rspdata")
+        if not isinstance(rsp, dict):
+            rsp = data_obj
+        if not isinstance(rsp, dict) or "canHelpList" not in rsp:
+            return False
+        can_help = rsp.get("canHelpList")
+        if not isinstance(can_help, (dict, list)):
+            return False
+        atc = self.init_data.setdefault("allianceTreasureCtrl", {})
+        if not isinstance(atc, dict):
+            return False
+        atc["canHelpList"] = copy.deepcopy(can_help)
+        return True
 
     def _handle_cmd_2056(self, sub_s: str, packet: Dict[str, Any]) -> bool:
         """
@@ -3723,39 +3753,161 @@ class LiveMemoryEngine:
                             )
                         ]
                 keys.append("helplist-")
-            elif "alliance_treasure_add" in ev_name:
+            elif "alliance_treasure_add" in ev_name.lower():
                 dig = it.get("digInfo") or it.get("data")
                 atc = self.init_data.get("allianceTreasureCtrl")
                 if isinstance(dig, dict) and isinstance(atc, dict):
-                    ch_list = atc.setdefault("canHelpList", [])
-                    if isinstance(ch_list, list):
-                        ch_list.append(copy.deepcopy(dig))
+                    self._add_treasure_help_box(atc, dig)
                 keys.append("treasure_add")
-            elif "alliance_treasure_reduce" in ev_name:
-                dig_id = str(it.get("digId") or (it.get("digInfo") or {}).get("digId") or "")
+            elif "alliance_treasure_reduce" in ev_name.lower():
+                dig = (
+                    it.get("digInfo")
+                    if isinstance(it.get("digInfo"), dict)
+                    else (it.get("data") if isinstance(it.get("data"), dict) else it)
+                )
                 atc = self.init_data.get("allianceTreasureCtrl")
-                if dig_id and isinstance(atc, dict) and isinstance(atc.get("canHelpList"), list):
-                    atc["canHelpList"] = [
-                        d for d in atc["canHelpList"]
-                        if not (isinstance(d, dict) and str(d.get("digId") or "") == dig_id)
-                    ]
+                if isinstance(dig, dict) and isinstance(atc, dict):
+                    self._remove_treasure_help_box(atc, dig, fallback_item=it)
                 keys.append("treasure_reduce")
-            elif isinstance(it.get("allianceInfo"), dict):
-                smart_deep_merge(ac.setdefault("allianceInfo", {}), it["allianceInfo"], in_place=True)
-                keys.append("allianceInfo")
-            elif isinstance(it.get("scienceinfo"), dict):
-                sci_wrap = ac.setdefault("sciencelist", {})
-                if isinstance(sci_wrap, dict):
-                    smart_deep_merge(sci_wrap, it["scienceinfo"], in_place=True)
-                keys.append("scienceinfo")
-            elif not ev_name:
-                clean = {k: v for k, v in it.items() if k != "eventName"}
-                if clean:
-                    smart_deep_merge(ac, clean, in_place=True)
-                    keys.extend(list(clean.keys())[:3])
             else:
-                keys.append(ev_name)
+                handled_payload = False
+                if isinstance(it.get("allianceInfo"), dict):
+                    smart_deep_merge(ac.setdefault("allianceInfo", {}), it["allianceInfo"], in_place=True)
+                    keys.append("allianceInfo")
+                    handled_payload = True
+                if isinstance(it.get("scienceinfo"), dict):
+                    sci_wrap = ac.setdefault("sciencelist", {})
+                    if isinstance(sci_wrap, dict):
+                        smart_deep_merge(sci_wrap, it["scienceinfo"], in_place=True)
+                    keys.append("scienceinfo")
+                    handled_payload = True
+                if isinstance(it.get("scienceRecommendList"), dict):
+                    ac["scienceRecommendList"] = copy.deepcopy(it["scienceRecommendList"])
+                    keys.append("scienceRecommendList")
+                    handled_payload = True
+                if not handled_payload:
+                    if not ev_name:
+                        clean = {k: v for k, v in it.items() if k != "eventName"}
+                        if clean:
+                            smart_deep_merge(ac, clean, in_place=True)
+                            keys.extend(list(clean.keys())[:3])
+                    else:
+                        keys.append(ev_name)
         return {"ctrl": "allianceCtrl", "updated": True, "keys": keys}
+
+    @staticmethod
+    def _treasure_box_identity(box: Dict[str, Any], parent_uid_key: str = "") -> Tuple[str, str, str]:
+        """Extracts normalized (ownUid, index, digId) identity keys for an alliance treasure box."""
+        raw_uid = box.get("ownUid")
+        if raw_uid is None:
+            raw_uid = box.get("uid")
+        own_uid = str(raw_uid).strip() if raw_uid is not None else str(parent_uid_key or "").strip()
+        raw_idx = box.get("index")
+        if raw_idx is None:
+            raw_idx = box.get("helpedIndex")
+        idx = str(raw_idx).strip() if raw_idx is not None else ""
+        raw_dig = box.get("digId")
+        dig_id = str(raw_dig).strip() if raw_dig is not None else ""
+        return own_uid, idx, dig_id
+
+    @classmethod
+    def _add_treasure_help_box(cls, atc: Dict[str, Any], dig: Dict[str, Any]) -> None:
+        """Adds or updates a treasure box in allianceTreasureCtrl.canHelpList (dict or list) without duplicates."""
+        own_uid, idx, dig_id = cls._treasure_box_identity(dig)
+        box_copy = copy.deepcopy(dig)
+        ch = atc.get("canHelpList")
+
+        if ch is None:
+            atc["canHelpList"] = {own_uid: [box_copy]} if own_uid else [box_copy]
+            return
+
+        if isinstance(ch, dict):
+            if not own_uid:
+                return
+            target_key: Any = own_uid
+            for existing_k in ch.keys():
+                if str(existing_k).strip() == own_uid:
+                    target_key = existing_k
+                    break
+            existing = ch.get(target_key)
+            if isinstance(existing, list):
+                for i, cur in enumerate(existing):
+                    if not isinstance(cur, dict):
+                        continue
+                    c_uid, c_idx, c_dig = cls._treasure_box_identity(cur, own_uid)
+                    if (idx and c_uid == own_uid and c_idx == idx) or (dig_id and c_dig == dig_id):
+                        existing[i] = box_copy
+                        return
+                existing.append(box_copy)
+            elif isinstance(existing, dict):
+                c_uid, c_idx, c_dig = cls._treasure_box_identity(existing, own_uid)
+                if (idx and c_uid == own_uid and c_idx == idx) or (dig_id and c_dig == dig_id):
+                    ch[target_key] = box_copy
+                else:
+                    ch[target_key] = [existing, box_copy]
+            else:
+                ch[target_key] = [box_copy]
+        elif isinstance(ch, list):
+            for i, cur in enumerate(ch):
+                if not isinstance(cur, dict):
+                    continue
+                c_uid, c_idx, c_dig = cls._treasure_box_identity(cur)
+                if (own_uid and idx and c_uid == own_uid and c_idx == idx) or (dig_id and c_dig == dig_id):
+                    ch[i] = box_copy
+                    return
+            ch.append(box_copy)
+
+    @classmethod
+    def _remove_treasure_help_box(
+        cls,
+        atc: Dict[str, Any],
+        dig: Dict[str, Any],
+        fallback_item: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Removes a treasure box from allianceTreasureCtrl.canHelpList (dict or list) by (ownUid, index) or digId."""
+        own_uid, idx, dig_id = cls._treasure_box_identity(dig)
+        if isinstance(fallback_item, dict):
+            f_uid, f_idx, f_dig = cls._treasure_box_identity(fallback_item)
+            if not own_uid:
+                own_uid = f_uid
+            if not idx:
+                idx = f_idx
+            if not dig_id:
+                dig_id = f_dig
+
+        if not ((own_uid and idx) or dig_id):
+            return
+
+        ch = atc.get("canHelpList")
+        if not isinstance(ch, (dict, list)):
+            return
+
+        def _matches(entry: Any, parent_uid_key: str = "") -> bool:
+            if not isinstance(entry, dict):
+                return False
+            e_uid, e_idx, e_dig = cls._treasure_box_identity(entry, parent_uid_key)
+            if own_uid and idx and e_uid == own_uid and e_idx == idx:
+                return True
+            if dig_id and e_dig == dig_id:
+                return True
+            return False
+
+        if isinstance(ch, dict):
+            for k in list(ch.keys()):
+                v = ch.get(k)
+                k_str = str(k).strip()
+                if isinstance(v, list):
+                    filtered = [b for b in v if not _matches(b, k_str)]
+                    if len(filtered) != len(v):
+                        if filtered:
+                            ch[k] = filtered
+                        else:
+                            del ch[k]
+                elif isinstance(v, dict):
+                    if _matches(v, k_str):
+                        del ch[k]
+        elif isinstance(ch, list):
+            atc["canHelpList"] = [b for b in ch if not _matches(b)]
 
     def _handle_notify_alliance_relation(self, notify_data: Any) -> Dict[str, Any]:
         """Synchronizes NOTIFY_ALLIANCE_RELATION (64) into allianceCtrl.relationMap[aid]."""

@@ -7,17 +7,17 @@
 // ════════════════════════════════════════════════════════════════════
 
 import { auth } from './firebase'
+import i18n from './i18n'
 import type {
   AdminStats,
   Castle,
   CastleConfig,
-  PackageDefinition,
-  PackageTabDef,
-  PackageTaskCatalogItem,
+  SubscriptionLogCategory,
+  SubscriptionLogsResponse,
+  TaskTabDef,
+  TaskCatalogItem,
   User,
-  UserSubscriptionSlot,
 } from '../types'
-import i18n from './i18n'
 import { localizeApiError } from './localize'
 
 export function parseAndLocalizeApiError(errText: string): string {
@@ -217,13 +217,11 @@ export async function fetchCastle(castleId: string): Promise<Castle> {
 }
 
 export async function createCastle(payload: {
-  castle_id?:             string
-  email:                  string
-  password?:              string
-  castle_name?:           string
-  config?:                Record<string, unknown>
-  subscription_ids?:      number[]
-  requested_package_ids?: string[]
+  castle_id?:   string
+  email:        string
+  password?:    string
+  castle_name?: string
+  config?:      Record<string, unknown>
 }): Promise<{ status: string; castle: Castle }> {
   const authHeaders = await getAuthHeader()
   const cleanPayload = { ...payload }
@@ -408,11 +406,15 @@ export async function getMerchantsOverview(): Promise<{ status: string; merchant
 }
 
 export async function updateAdminSubscription(uid: string, payload: {
-  plan_id:             string
-  plan_name:           string
+  plan_id?:             string
+  plan_name?:           string
   subscription_status?: string
-  expires_at:          string
-  max_castles_allowed: number
+  expires_at?:          string
+  max_castles_allowed?: number
+  days?:                number
+  allowed_tasks?:       string[] | null
+  is_banned?:           boolean
+  banned_reason?:       string
 }): Promise<{ status: string; user: User }> {
   const authHeaders = await getAuthHeader()
   const res = await fetch(`${getApiBaseUrl()}/api/admin/users/${uid}/subscription`, {
@@ -709,11 +711,7 @@ export function formatCastleFromApi(raw: any): Castle {
     })(),
     loop_interval: raw.loop_interval ? Number(raw.loop_interval) : 40,
     config: cfg,
-    subscription_ids: Array.isArray(raw.subscription_ids) ? raw.subscription_ids : [],
-    packages: Array.isArray(raw.packages) ? raw.packages : [],
-    allowed_tasks: raw.allowed_tasks === null ? null : (Array.isArray(raw.allowed_tasks) ? raw.allowed_tasks : undefined),
-    requested_package_ids: Array.isArray(raw.requested_package_ids) ? raw.requested_package_ids : [],
-    requested_packages: Array.isArray(raw.requested_packages) ? raw.requested_packages : [],
+    allowed_tasks: raw.allowed_tasks === null ? null : (Array.isArray(raw.allowed_tasks) ? raw.allowed_tasks : null),
   } as Castle
 }
 
@@ -766,8 +764,12 @@ export function formatUserFromApi(raw: any): User {
       allowed_castles_count: Number(raw.allowed_castles_count ?? raw.subscription?.allowed_castles_count ?? 0),
       running_castles_count: Number(raw.running_castles_count ?? raw.subscription?.running_castles_count ?? 0),
     },
-    subscriptions: Array.isArray(raw.subscriptions) ? raw.subscriptions : undefined,
-    requested_packages_summary: Array.isArray(raw.requested_packages_summary) ? raw.requested_packages_summary : [],
+    allowed_tasks: raw.allowed_tasks === null || raw.allowed_tasks === undefined
+      ? null
+      : (Array.isArray(raw.allowed_tasks) ? raw.allowed_tasks : null),
+    allowed_tasks_count: typeof raw.allowed_tasks_count === 'number'
+      ? raw.allowed_tasks_count
+      : (Array.isArray(raw.allowed_tasks) ? raw.allowed_tasks.length : 29),
   } as User
 }
 
@@ -1176,173 +1178,44 @@ export async function activateWebshareAccount(accountId: string): Promise<{
 }
 
 // ══════════════════════════════════════════════════════════════════
-// 📦 نظام الباقات ومحفظة اشتراكات المستخدم وربط القلاع (Packages API)
+// 📋 كتالوج المهام المسموحة لكل مستخدم (Tasks Catalog API)
 // ══════════════════════════════════════════════════════════════════
 
-export function getLocalizedPkgName(
-  pkg: { name_ar?: string; name_en?: string; name_tr?: string; package_name_ar?: string; package_name_en?: string; package_name_tr?: string },
-  lang?: string
-): string {
-  const l = (lang || i18n.language || 'ar').slice(0, 2).toLowerCase()
-  const ar = pkg.name_ar || pkg.package_name_ar || ''
-  const en = pkg.name_en || pkg.package_name_en || ar
-  const tr = pkg.name_tr || pkg.package_name_tr || en || ar
-  if (l === 'en') return en
-  if (l === 'tr') return tr
-  return ar || en || tr
-}
-
-export async function fetchPackagesCatalog(): Promise<{ tabs: PackageTabDef[]; tasks: PackageTaskCatalogItem[] }> {
+export async function fetchTasksCatalog(): Promise<{ tabs: TaskTabDef[]; tasks: TaskCatalogItem[]; total: number }> {
   const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/packages/catalog`, { headers: authHeaders })
+  const res = await fetch(`${getApiBaseUrl()}/api/tasks/catalog`, { headers: authHeaders })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to load package catalog')
-  return { tabs: data.tabs || [], tasks: data.tasks || [] }
+  if (!res.ok) throw new Error(data.detail || 'Failed to load tasks catalog')
+  const tasks: TaskCatalogItem[] = data.tasks || []
+  return { tabs: data.tabs || [], tasks, total: Number(data.total ?? tasks.length) }
 }
 
-export async function fetchPackages(includeInactive = false): Promise<PackageDefinition[]> {
-  const authHeaders = await getAuthHeader()
-  const q = includeInactive ? '?include_inactive=true' : ''
-  const res = await fetch(`${getApiBaseUrl()}/api/packages${q}`, { headers: authHeaders })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to load packages')
-  return data.packages || []
-}
+// ══════════════════════════════════════════════════════════════════
+// 📜 سجل أحداث الاشتراكات (Subscription Audit Logs API)
+// ══════════════════════════════════════════════════════════════════
 
-export async function createAdminPackage(payload: Partial<PackageDefinition>): Promise<PackageDefinition> {
+export async function fetchSubscriptionLogs(params?: {
+  limit?: number
+  beforeId?: number | null
+  category?: SubscriptionLogCategory
+  search?: string
+}): Promise<SubscriptionLogsResponse> {
   const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/packages`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to create package')
-  return data.package
-}
+  const sp = new URLSearchParams()
+  sp.set('limit', String(params?.limit ?? 50))
+  if (params?.beforeId) sp.set('before_id', String(params.beforeId))
+  if (params?.category && params.category !== 'all') sp.set('category', params.category)
+  if (params?.search && params.search.trim()) sp.set('search', params.search.trim())
 
-export async function updateAdminPackage(packageId: string, payload: Partial<PackageDefinition>): Promise<PackageDefinition> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/packages/${encodeURIComponent(packageId)}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to update package')
-  return data.package
-}
-
-export async function deleteAdminPackage(packageId: string): Promise<void> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/packages/${encodeURIComponent(packageId)}`, {
-    method: 'DELETE',
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/subscription-logs?${sp.toString()}`, {
     headers: authHeaders,
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to delete package')
-}
-
-export async function fetchAdminUserSubscriptions(uid: string): Promise<UserSubscriptionSlot[]> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/users/${encodeURIComponent(uid)}/subscriptions`, {
-    headers: authHeaders,
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to load user subscriptions')
-  return data.subscriptions || []
-}
-
-export async function addAdminUserSubscription(
-  uid: string,
-  payload: { package_id: string; max_castles: number; days?: number; expires_at?: string; is_trial?: boolean }
-): Promise<UserSubscriptionSlot[]> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/users/${encodeURIComponent(uid)}/subscriptions`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to add subscription')
-  return data.subscriptions || []
-}
-
-export async function updateAdminUserSubscription(
-  uid: string,
-  subId: number,
-  payload: { package_id?: string; max_castles?: number; days?: number; expires_at?: string; status?: string }
-): Promise<UserSubscriptionSlot[]> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/users/${encodeURIComponent(uid)}/subscriptions/${subId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify(payload),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to update subscription')
-  return data.subscriptions || []
-}
-
-export async function deleteAdminUserSubscription(uid: string, subId: number): Promise<UserSubscriptionSlot[]> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/admin/users/${encodeURIComponent(uid)}/subscriptions/${subId}`, {
-    method: 'DELETE',
-    headers: authHeaders,
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to delete subscription')
-  return data.subscriptions || []
-}
-
-export async function fetchUserSubscriptionsWallet(): Promise<UserSubscriptionSlot[]> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/user/subscriptions`, { headers: authHeaders })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to load wallet')
-  return data.subscriptions || []
-}
-
-export async function updateCastleSubscriptionsApi(
-  castleId: string,
-  subscriptionIds: number[],
-  requestedPackageIds?: string[]
-): Promise<{ castle: Castle; subscriptions: UserSubscriptionSlot[] }> {
-  const authHeaders = await getAuthHeader()
-  const body: { subscription_ids: number[]; requested_package_ids?: string[] } = {
-    subscription_ids: subscriptionIds,
-  }
-  if (requestedPackageIds !== undefined) {
-    body.requested_package_ids = requestedPackageIds
-  }
-  const res = await fetch(`${getApiBaseUrl()}/api/castles/${encodeURIComponent(castleId)}/subscriptions`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify(body),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to update castle packages')
+  if (!res.ok) throw new Error(data.detail || 'Failed to load subscription logs')
   return {
-    castle: formatCastleFromApi(data.castle),
-    subscriptions: data.subscriptions || [],
-  }
-}
-
-export async function updateSubscriptionCastlesApi(
-  subId: number,
-  castleIds: string[]
-): Promise<{ subscription_id: number; castle_ids: string[]; subscriptions: UserSubscriptionSlot[] }> {
-  const authHeaders = await getAuthHeader()
-  const res = await fetch(`${getApiBaseUrl()}/api/user/subscriptions/${subId}/castles`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...authHeaders },
-    body: JSON.stringify({ castle_ids: castleIds }),
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || 'Failed to update package castles')
-  return {
-    subscription_id: data.subscription_id,
-    castle_ids: data.castle_ids || [],
-    subscriptions: data.subscriptions || [],
+    logs: Array.isArray(data.logs) ? data.logs : [],
+    counts: data.counts ?? null,
+    has_more: Boolean(data.has_more),
+    next_before_id: typeof data.next_before_id === 'number' ? data.next_before_id : null,
   }
 }

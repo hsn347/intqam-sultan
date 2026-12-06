@@ -13,7 +13,7 @@ import { AdminMerchantsPage } from './pages/AdminMerchants'
 import { AdminProxiesPage } from './pages/AdminProxies'
 import { AdminUsersCastlesPage } from './pages/AdminUsersCastles'
 import { AdminBannedCastlesPage } from './pages/AdminBannedCastles'
-import { AdminPackagesPage } from './pages/AdminPackages'
+import { AdminSubscriptionLogsPage } from './pages/AdminSubscriptionLogs'
 import { SettingsPage }    from './pages/Settings'
 import { AuthContext, useAuthProvider } from './hooks/useAuth'
 import { TenantProvider }  from './context/TenantContext'
@@ -188,6 +188,9 @@ export default function App() {
               <Route path="/admin" element={
                 <AdminRoute><AdminPage /></AdminRoute>
               } />
+              <Route path="/admin/subscription-logs" element={
+                <AdminRoute><AdminSubscriptionLogsPage /></AdminRoute>
+              } />
               <Route path="/admin/live-processes" element={
                 <SuperAdminRoute><AdminLiveProcessesPage /></SuperAdminRoute>
               } />
@@ -202,9 +205,6 @@ export default function App() {
               } />
               <Route path="/admin/banned-castles" element={
                 <SuperAdminRoute><AdminBannedCastlesPage /></SuperAdminRoute>
-              } />
-              <Route path="/admin/packages" element={
-                <SuperAdminRoute><AdminPackagesPage /></SuperAdminRoute>
               } />
 
               <Route path="*" element={<HomeRoute />} />

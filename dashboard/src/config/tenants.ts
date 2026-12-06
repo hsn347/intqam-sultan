@@ -54,38 +54,6 @@ export const DEFAULT_TENANT: TenantConfig = {
 
 // ─── 2. قائمة التجار والموزعين (أضف أي تاجر أو دومين جديد هنا) ──────────────────
 export const MERCHANTS_CONFIG: TenantConfig[] = [
-  {
-    id: 'nurjan',
-    domains: ['nurjanbot.online', 'www.nurjanbot.online'],
-    brandName: 'Nurjan bot',
-    defaultLanguage: 'tr', // اللغة الافتراضية لدومين نورجان هي التركية
-    tagline: {
-      ar: '',
-      en: '',
-      tr: '',
-    },
-    logoUrl: '/nurjan_logo.jpeg',
-    faviconUrl: '/nurjan-pwa-192x192.png',
-    appleTouchIconUrl: '/nurjan-apple-touch-icon.png',
-    primaryColor: '#d49835', // ذهبي ملكي متطابق مع الشعار
-    adminEmail: 'nurjan12ddsw2@gmail.com',
-  },
-  {
-    id: 'sharkgo',
-    domains: ['sharkgo.online', 'www.sharkgo.online'],
-    brandName: 'SHARK GO',
-    defaultLanguage: 'ar',
-    tagline: {
-      ar: 'بوت جمع الذهب والتطوير',
-      en: 'Gold Harvester & Upgrade Bot',
-      tr: 'Altın Toplama & Geliştirme Botu',
-    },
-    logoUrl: '/logo.png?v=2',
-    faviconUrl: '/favicon.png',
-    appleTouchIconUrl: '/apple-touch-icon.png',
-    primaryColor: '#eab308',
-    adminEmail: 'ibraboths@gmail.com',
-  },
   // ─── مثال لإضافة تاجر جديد لاحقاً: ───
   /*
   {

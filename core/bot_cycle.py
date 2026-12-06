@@ -335,7 +335,7 @@ def reload_config_from_db(bot: Any) -> None:
     """إعادة تحميل إعدادات وتفضيلات الحساب والباقة المحدثة من قاعدة البيانات بداية كل دورة."""
     try:
         import core.database as db
-        import core.packages as packages_mod
+        import core.user_tasks as user_tasks_mod
 
         c_data = (
             db.get_castle_by_id(bot.castle_id)
@@ -379,15 +379,15 @@ def reload_config_from_db(bot: Any) -> None:
             if k not in skip_root_keys:
                 bot.config[k] = v
 
-        # فلترة المهام المسموحة وفق باقات القلعة الفعّالة (بداية كل دورة فقط دون تعديل DB)
-        is_pkg_valid, pkg_reason, allowed_tasks, _ = db.get_castle_effective_package(
+        # فلترة المهام المسموحة وفق صلاحيات المستخدم (بداية كل دورة فقط دون تعديل DB)
+        is_access_valid, access_reason, allowed_tasks = db.get_castle_effective_access(
             getattr(bot, "castle_id", None) or bot.email
         )
-        bot._package_valid = is_pkg_valid
-        bot._package_reason = pkg_reason
+        bot._access_valid = is_access_valid
+        bot._access_reason = access_reason
         bot._allowed_tasks = allowed_tasks
         if allowed_tasks is not None:
-            bot.config = packages_mod.apply_allowed_tasks_to_runtime_config(bot.config, allowed_tasks)
+            bot.config = user_tasks_mod.apply_allowed_tasks_to_runtime_config(bot.config, allowed_tasks)
     except Exception:
         pass
 
@@ -611,11 +611,11 @@ def sync_live_data_to_db(bot: Any) -> None:
 
 
 async def execute_tasks(bot: Any) -> None:
-    """تشغيل كافة المهام المسجلة في REGISTERED_TASKS تلقائياً وفق إعدادات القلعة وباقتها."""
+    """تشغيل كافة المهام المسجلة في REGISTERED_TASKS تلقائياً وفق إعدادات القلعة وصلاحيات المستخدم."""
     reload_config_from_db(bot)
-    if not getattr(bot, "_package_valid", True):
-        stop_msg = getattr(bot, "_package_reason", "") or "لا توجد باقة سارية مفعّلة على هذه القلعة"
-        bot.log(f"🔒 [الباقات] {stop_msg} — إيقاف الدورة بأمان.")
+    if not getattr(bot, "_access_valid", True):
+        stop_msg = getattr(bot, "_access_reason", "") or "اشتراك الحساب غير سارٍ حالياً"
+        bot.log(f"🔒 [الاشتراك] {stop_msg} — إيقاف الدورة بأمان.")
         bot.is_running = False
         bot._set_state("idle", stop_msg)
         return
@@ -637,7 +637,7 @@ async def execute_tasks(bot: Any) -> None:
         if t_name in MANDATORY_CORE_TASKS or (alias and alias in MANDATORY_CORE_TASKS):
             is_user_enabled = True
         elif allowed_tasks is not None and not is_auto and t_name != "march_manager" and t_name not in allowed_tasks:
-            bot.log(f"🔒 [{t_name}] تم التخطي (غير مشمولة في باقة القلعة الحالية).")
+            bot.log(f"🔒 [{t_name}] تم التخطي (غير متاحة في اشتراكك الحالي).")
             continue
         else:
             default_enabled = True if is_auto else False

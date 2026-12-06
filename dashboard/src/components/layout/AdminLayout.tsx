@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
-import { Users, Activity, LogOut, Sun, Moon, Store, ShieldCheck, Menu, X, Landmark, Ban, Package } from 'lucide-react'
+import { Users, Activity, LogOut, Sun, Moon, Store, ShieldCheck, Menu, X, Landmark, Ban, History } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../../hooks/useAuth'
 import { useAppStore } from '../../store/appStore'
@@ -23,12 +23,12 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
 
   const isUsersActive = location.pathname === '/admin'
+  const isLogsActive = location.pathname.startsWith('/admin/subscription-logs')
   const isLiveProcessesActive = location.pathname.startsWith('/admin/live-processes')
   const isMerchantsActive = location.pathname.startsWith('/admin/merchants')
   const isProxiesActive = location.pathname.startsWith('/admin/proxies')
   const isUsersCastlesActive = location.pathname.startsWith('/admin/users-castles')
   const isBannedCastlesActive = location.pathname.startsWith('/admin/banned-castles')
-  const isPackagesActive = location.pathname.startsWith('/admin/packages')
 
   useEffect(() => {
     if (title) {
@@ -78,8 +78,8 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                 type="button"
                 onClick={() => setMobileDrawerOpen(true)}
                 className="p-1.5 rounded-xl text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-white/5 border border-slate-200/80 dark:border-white/10 active:scale-95 cursor-pointer shadow-xs"
-                aria-label="فتح قائمة التنقل"
-                title="قائمة التنقل"
+                aria-label={t('admin.layout.openMenu')}
+                title={t('admin.layout.navMenu')}
               >
                 <Menu size={18} className="text-emerald-600 dark:text-emerald-400" />
               </button>
@@ -166,7 +166,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                     type="button"
                     onClick={() => setMobileDrawerOpen(false)}
                     className="p-1.5 rounded-xl text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-white/5 cursor-pointer"
-                    title="إغلاق"
+                    title={t('common.close')}
                   >
                     <X size={18} />
                   </button>
@@ -184,7 +184,20 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                     }`}
                   >
                     <Users size={18} className={isUsersActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                    <span>المستخدمين</span>
+                    <span>{t('admin.users')}</span>
+                  </Link>
+
+                  <Link
+                    to="/admin/subscription-logs"
+                    onClick={() => setMobileDrawerOpen(false)}
+                    className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold cursor-pointer ${
+                      isLogsActive
+                        ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/80 dark:border-emerald-500/30 shadow-xs'
+                        : 'text-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    <History size={18} className={isLogsActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
+                    <span>{t('admin.layout.logsShort')}</span>
                   </Link>
 
                   {isSuperAdmin && (
@@ -199,7 +212,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         }`}
                       >
                         <Activity size={18} className={isLiveProcessesActive ? 'text-emerald-500' : 'text-slate-500 dark:text-slate-400'} />
-                        <span>العمليات الحية</span>
+                        <span>{t('admin.layout.liveNav')}</span>
                       </Link>
 
                       <Link
@@ -212,7 +225,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         }`}
                       >
                         <Store size={18} className={isMerchantsActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                        <span>التجار</span>
+                        <span>{t('admin.layout.merchantsShort')}</span>
                       </Link>
 
                       <Link
@@ -238,7 +251,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         }`}
                       >
                         <Landmark size={18} className={isUsersCastlesActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                        <span>قلاع المستخدمين</span>
+                        <span>{t('admin.usersCastles.title')}</span>
                       </Link>
 
                       <Link
@@ -253,19 +266,6 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         <Ban size={18} className={isBannedCastlesActive ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'} />
                         <span>{t('admin.layout.bannedShort')}</span>
                       </Link>
-
-                      <Link
-                        to="/admin/packages"
-                        onClick={() => setMobileDrawerOpen(false)}
-                        className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold cursor-pointer ${
-                          isPackagesActive
-                            ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold border border-emerald-200/80 dark:border-emerald-500/30 shadow-xs'
-                            : 'text-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        <Package size={18} className={isPackagesActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                        <span>{t('admin.layout.packagesShort')}</span>
-                      </Link>
                     </>
                   )}
                 </nav>
@@ -277,7 +277,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 bg-white dark:bg-white/5 border border-slate-200/80 dark:border-white/10 cursor-pointer shadow-xs active:scale-95"
                   >
                     {theme === 'dark' ? <Sun size={14} className="text-amber-400" /> : <Moon size={14} className="text-emerald-600" />}
-                    <span>المظهر</span>
+                    <span>{t('settings.theme')}</span>
                   </button>
 
                   <button
@@ -285,7 +285,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/20 cursor-pointer shadow-xs active:scale-95"
                   >
                     <LogOut size={13} />
-                    <span>خروج</span>
+                    <span>{t('admin.layout.logoutShort')}</span>
                   </button>
                 </div>
               </aside>
@@ -299,7 +299,7 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
             <Link
               to="/admin"
               className="flex items-center gap-2.5 shrink-0"
-              title="لوحة التحكم"
+              title={t('admin.layout.panelTitle')}
             >
               <div className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-white/5 border border-gray-200 dark:border-primary-500/25 shrink-0 flex items-center justify-center shadow-xs overflow-hidden">
                 <img
@@ -327,10 +327,23 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                     ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
                     : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
                 }`}
-                title="المستخدمين"
+                title={t('admin.users')}
               >
                 <Users size={14} className={isUsersActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                <span>المستخدمين</span>
+                <span>{t('admin.users')}</span>
+              </Link>
+
+              <Link
+                to="/admin/subscription-logs"
+                className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg cursor-pointer ${
+                  isLogsActive
+                    ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
+                    : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
+                }`}
+                title={t('admin.layout.logsShort')}
+              >
+                <History size={14} className={isLogsActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
+                <span>{t('admin.layout.logsShort')}</span>
               </Link>
 
               {/* العمليات الحية والتجار والبروكسيات: للمشرف الأعلى حصرياً */}
@@ -343,10 +356,10 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
                         : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
                     }`}
-                    title="العمليات الحية"
+                    title={t('admin.layout.liveNav')}
                   >
                     <Activity size={14} className={isLiveProcessesActive ? 'text-emerald-500' : 'text-slate-500 dark:text-slate-400'} />
-                    <span>العمليات الحية</span>
+                    <span>{t('admin.layout.liveNav')}</span>
                   </Link>
 
                   <Link
@@ -356,10 +369,10 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
                         : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
                     }`}
-                    title="التجار"
+                    title={t('admin.layout.merchantsShort')}
                   >
                     <Store size={14} className={isMerchantsActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                    <span>التجار</span>
+                    <span>{t('admin.layout.merchantsShort')}</span>
                   </Link>
 
                   <Link
@@ -382,10 +395,10 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                         ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
                         : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
                     }`}
-                    title="قلاع المستخدمين"
+                    title={t('admin.usersCastles.title')}
                   >
                     <Landmark size={14} className={isUsersCastlesActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                    <span>قلاع المستخدمين</span>
+                    <span>{t('admin.usersCastles.title')}</span>
                   </Link>
 
                   <Link
@@ -399,19 +412,6 @@ export function AdminLayout({ children, title }: AdminLayoutProps) {
                   >
                     <Ban size={14} className={isBannedCastlesActive ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'} />
                     <span>{t('admin.layout.bannedShort')}</span>
-                  </Link>
-
-                  <Link
-                    to="/admin/packages"
-                    className={`flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg cursor-pointer ${
-                      isPackagesActive
-                        ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 font-bold shadow-xs border border-slate-200/80 dark:border-emerald-500/30'
-                        : 'text-slate-600 dark:text-slate-300 font-medium border border-transparent'
-                    }`}
-                    title={t('admin.layout.packagesShort')}
-                  >
-                    <Package size={14} className={isPackagesActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'} />
-                    <span>{t('admin.layout.packagesShort')}</span>
                   </Link>
                 </>
               )}

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -79,6 +80,52 @@ ALLIANCE_SCI_JUNIOR_COST: Dict[int, Tuple[str, int]] = {
     37006: ("1002", 150000), 37007: ("1003", 150000), 37008: ("1003", 150000), 37009: ("1002", 150000), 37010: ("1002", 150000), 37011: ("1003", 150000),
 }
 
+# سجل حجز محلي مؤقت لصناديق كنز التحالف (0-Network) لمنع تصادم قلاع نفس التحالف داخل sultan-engine
+TREASURE_HELP_AWARD_MAX_COUNT = 20   # ALLIANCE_TREASURE_AWARD_MAX_COUNT (gameConstantVarDef.lua:157)
+TREASURE_CLAIM_TTL_SECONDS = 300.0   # مدة تثبيت حجز الصندوق محلياً (5 دقائق) مع تنظيف تلقائي
+_CLAIMED_TREASURE_LOCK = threading.Lock()
+_CLAIMED_TREASURE_BOXES: Dict[Tuple[int, str, str], float] = {}
+
+
+def _prune_claimed_treasure_boxes_locked(now_mono: float) -> None:
+    """تنظيف تلقائي لقيود حجز صناديق الكنز المنتهية الصلاحية (يُستدعى داخل القفل فقط)."""
+    expired = [k for k, exp in _CLAIMED_TREASURE_BOXES.items() if exp <= now_mono]
+    for k in expired:
+        _CLAIMED_TREASURE_BOXES.pop(k, None)
+
+
+def _is_treasure_box_claimed(alliance_id: int, own_uid: Any, box_index: Any) -> bool:
+    """التحقق بدون شبكة مما إذا كانت قلعة أخرى في نفس التحالف حجزت الصندوق حالياً."""
+    key = (int(alliance_id or 0), str(own_uid).strip(), str(box_index).strip())
+    now_mono = time.monotonic()
+    with _CLAIMED_TREASURE_LOCK:
+        _prune_claimed_treasure_boxes_locked(now_mono)
+        return key in _CLAIMED_TREASURE_BOXES
+
+
+def _claim_treasure_box(
+    alliance_id: int,
+    own_uid: Any,
+    box_index: Any,
+    ttl_sec: float = TREASURE_CLAIM_TTL_SECONDS,
+) -> bool:
+    """حجز ذري محلي للصندوق قبل إرسال 2015/5؛ يعيد False إذا سبق حجزه من قلعة أخرى."""
+    key = (int(alliance_id or 0), str(own_uid).strip(), str(box_index).strip())
+    now_mono = time.monotonic()
+    with _CLAIMED_TREASURE_LOCK:
+        _prune_claimed_treasure_boxes_locked(now_mono)
+        if key in _CLAIMED_TREASURE_BOXES:
+            return False
+        _CLAIMED_TREASURE_BOXES[key] = now_mono + float(ttl_sec)
+        return True
+
+
+def _release_treasure_box(alliance_id: int, own_uid: Any, box_index: Any) -> None:
+    """تحرير حجز الصندوق عند عدم وصول رد شبكي (timeout) أو خطأ محلي خاص بالقلعة المرسلة."""
+    key = (int(alliance_id or 0), str(own_uid).strip(), str(box_index).strip())
+    with _CLAIMED_TREASURE_LOCK:
+        _CLAIMED_TREASURE_BOXES.pop(key, None)
+
 
 class AllianceTask(BaseTask):
     """
@@ -135,6 +182,31 @@ class AllianceTask(BaseTask):
             and int(item.get('star', 0)) < max_star
             and self._can_afford_science_donate(sid)
         )
+
+    def _is_science_id_open_in_memory(self, sciid: int) -> bool:
+        """
+        فحص الذاكرة الحية فقط (0-Network / Read-Only) لمعرفة هل التقنية ما زالت مفتوحة للتبرع
+        (lv < maxLv و star < maxStar) مطابقاً لـ AllianceScienceInfoView:showFull (allianceScienceInfoView.lua:209-215).
+        """
+        alliance_ctrl = self.init_data.get('allianceCtrl', {})
+        if not isinstance(alliance_ctrl, dict):
+            return False
+        sci_wrap = alliance_ctrl.get('sciencelist', {})
+        scilist = sci_wrap.get('scilist', {}) if isinstance(sci_wrap, dict) else {}
+        if not isinstance(scilist, dict):
+            return False
+        target_id = int(sciid)
+        max_lv, max_star = ALLIANCE_SCI_LIMITS.get(target_id, (20, 5))
+        for items in scilist.values():
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, dict) and int(item.get('id', 0) or 0) == target_id:
+                    return (
+                        int(item.get('lv', 0) or 0) < max_lv
+                        and int(item.get('star', 0) or 0) < max_star
+                    )
+        return False
 
     def _find_recommended_science(self) -> Optional[int]:
         """
@@ -452,63 +524,145 @@ class AllianceTask(BaseTask):
         # 6. مساعدة عضو في التحالف مجاناً (Help Alliance Member)
         # قاعدة اللعبة الرسمية: يمكن مساعدة كنز واحد فقط في نفس الوقت
         other_info = treasure_ctrl.get("otherInfo", {}) or {}
+        help_info_list = treasure_ctrl.get("helpInfo", []) or []
         is_already_helping = any(
             isinstance(h, dict) and h.get("isHelped") and not h.get("canReceive")
-            for h in (treasure_ctrl.get("helpInfo", []) or [])
+            for h in help_info_list
         )
         max_help = int(other_info.get("maxHelpCount", 10) or 10)
         help_count = int(other_info.get("helpCount", 0) or 0)
 
         if not is_already_helping and help_count < max_help:
-            can_help_map = treasure_ctrl.get("canHelpList", {}) or {}
-            target_help = None
-            target_box_ref = None
-            eligible_targets = []
-            if isinstance(can_help_map, dict):
-                for u_id, box_list in can_help_map.items():
-                    if str(u_id) == my_uid:
-                        continue
-                    boxes = box_list if isinstance(box_list, list) else [box_list]
-                    for b in boxes:
-                        if isinstance(b, dict) and not b.get("isHelped"):
-                            eligible_targets.append(((int(u_id), b.get("index")), b))
-            if eligible_targets:
-                target_help, target_box_ref = random.choice(eligible_targets)
+            # فحص الشروط الرسمية للعبة قبل الإرسال (0-Network): مدة الانضمام + سقف جوائز المساعدة
+            minfo = self._get_alliance_member_info()
+            join_time = self._safe_int(minfo.get("joinTime"), 0) if isinstance(minfo, dict) else 0
+            min_join_sec = self._safe_int(other_info.get("minJoinAlliance"), 3600)
+            if min_join_sec <= 0:
+                min_join_sec = 3600
+            now_srv = self.get_server_time()
+            join_wait_rem = max(0, (join_time + min_join_sec) - now_srv) if join_time > 0 else 0
+            help_reward_count = sum(
+                1 for h in help_info_list if isinstance(h, dict) and h.get("canReceive")
+            )
 
-            if target_help:
-                helped_uid, helped_idx = target_help
-                self.log(f"🤝 تقديم مساعدة مجانية لكنز عضو التحالف (UID: {helped_uid} - صندوق #{helped_idx})...")
-                r_help = await self.safe_query("2015", "5", {"helpedUid": helped_uid, "helpedIndex": helped_idx})
-                if r_help and str(r_help.get("err", "")) in ("0", 0):
-                    rsp = self._extract_treasure_rsp(r_help)
-                    if isinstance(rsp.get("otherInfo"), dict):
-                        treasure_ctrl["otherInfo"] = rsp["otherInfo"]
+            if join_wait_rem > 0:
+                self.log(
+                    f"ℹ️ كنز التحالف: لم تمر مدة الانضمام المطلوبة بعد (متبقي {join_wait_rem // 60} دقيقة) "
+                    "— تم تجاوز مساعدة الأعضاء بأمان."
+                )
+            elif help_reward_count >= TREASURE_HELP_AWARD_MAX_COUNT:
+                self.log(
+                    f"ℹ️ كنز التحالف: جوائز المساعدة غير المستلمة ممتلئة "
+                    f"({help_reward_count}/{TREASURE_HELP_AWARD_MAX_COUNT}) — تم تجاوز المساعدة لتفادي كود 620015."
+                )
+            else:
+                can_help_raw = treasure_ctrl.get("canHelpList")
+                alliance_id = self._get_alliance_id()
+                my_uid_s = str(my_uid).strip()
+                eligible_targets: List[Tuple[Tuple[int, Any], Dict[str, Any]]] = []
+
+                def _maybe_add_candidate(raw_uid: Any, box: Any) -> None:
+                    if not isinstance(box, dict):
+                        return
+                    if box.get("isHelped") or box.get("canReceive"):
+                        return
+                    assist_uid = box.get("assistUid")
+                    if assist_uid is not None and str(assist_uid).strip() not in ("", "0"):
+                        return
+                    if str(box.get("assistNickName") or "").strip():
+                        return
+                    uid_val = raw_uid if raw_uid is not None else box.get("ownUid")
+                    if uid_val is None or str(uid_val).strip() == "":
+                        return
+                    if str(uid_val).strip() == my_uid_s:
+                        return
+                    box_idx = box.get("index")
+                    if box_idx is None:
+                        return
+                    try:
+                        uid_int = int(uid_val)
+                    except (TypeError, ValueError):
+                        return
+                    if _is_treasure_box_claimed(alliance_id, uid_int, box_idx):
+                        return
+                    eligible_targets.append(((uid_int, box_idx), box))
+
+                if isinstance(can_help_raw, dict):
+                    for u_id, box_list in can_help_raw.items():
+                        if str(u_id).strip() == my_uid_s:
+                            continue
+                        boxes = box_list if isinstance(box_list, list) else [box_list]
+                        for b in boxes:
+                            _maybe_add_candidate(u_id, b)
+                elif isinstance(can_help_raw, list):
+                    for b in can_help_raw:
+                        _maybe_add_candidate(None, b)
+
+                target_help = None
+                target_box_ref = None
+                if eligible_targets:
+                    random.shuffle(eligible_targets)
+                    for cand_key, cand_box in eligible_targets:
+                        c_uid, c_idx = cand_key
+                        if _claim_treasure_box(alliance_id, c_uid, c_idx):
+                            target_help = cand_key
+                            target_box_ref = cand_box
+                            break
+
+                if target_help:
+                    helped_uid, helped_idx = target_help
+                    self.log(f"🤝 تقديم مساعدة مجانية لكنز عضو التحالف (UID: {helped_uid} - صندوق #{helped_idx})...")
+                    try:
+                        r_help = await self.safe_query("2015", "5", {"helpedUid": helped_uid, "helpedIndex": helped_idx})
+                    except Exception:
+                        _release_treasure_box(alliance_id, helped_uid, helped_idx)
+                        raise
+
+                    err_str = ""
+                    if isinstance(r_help, dict):
+                        raw_e = r_help.get("err")
+                        if raw_e is None and isinstance(r_help.get("data"), dict):
+                            raw_e = r_help["data"].get("err")
+                        err_str = str(raw_e).strip() if raw_e is not None else ""
+
+                    if r_help and err_str == "0":
+                        rsp = self._extract_treasure_rsp(r_help)
+                        if isinstance(rsp.get("otherInfo"), dict):
+                            treasure_ctrl["otherInfo"] = rsp["otherInfo"]
+                        else:
+                            other_info["helpCount"] = help_count + 1
+
+                        if isinstance(rsp.get("canHelpList"), (dict, list)):
+                            treasure_ctrl["canHelpList"] = rsp["canHelpList"]
+                        elif isinstance(target_box_ref, dict):
+                            target_box_ref["isHelped"] = True
+
+                        if isinstance(rsp.get("helpInfo"), list):
+                            treasure_ctrl["helpInfo"] = rsp["helpInfo"]
+                        elif isinstance(rsp.get("newHelpInfo"), dict):
+                            h_list = treasure_ctrl.setdefault("helpInfo", [])
+                            if isinstance(h_list, list):
+                                h_list.append(rsp["newHelpInfo"])
+                        else:
+                            h_list = treasure_ctrl.setdefault("helpInfo", [])
+                            if isinstance(h_list, list):
+                                h_list.append({
+                                    "ownUid": helped_uid,
+                                    "index": helped_idx,
+                                    "isHelped": True,
+                                    "canReceive": False,
+                                })
+
+                        self.log(f"✅ تمت مساعدة كنز عضو التحالف بنجاح.")
+                        actions_done.append(f"مساعدة عضو UID={helped_uid}")
+                    elif r_help and err_str == "620011":
+                        # إبقاء الحجز مثبتاً لمنع قلاعنا الأخرى من إعادة ضربه، والانتظار بهدوء للدورة القادمة
+                        self.log(
+                            f"ℹ️ كنز التحالف: سبق لعضو آخر مساعدة الصندوق (UID: {helped_uid} - صندوق #{helped_idx}) "
+                            "— تم تحديث القائمة والانتظار للدورة القادمة."
+                        )
                     else:
-                        other_info["helpCount"] = help_count + 1
-
-                    if isinstance(rsp.get("canHelpList"), dict):
-                        treasure_ctrl["canHelpList"] = rsp["canHelpList"]
-                    elif isinstance(target_box_ref, dict):
-                        target_box_ref["isHelped"] = True
-
-                    if isinstance(rsp.get("helpInfo"), list):
-                        treasure_ctrl["helpInfo"] = rsp["helpInfo"]
-                    elif isinstance(rsp.get("newHelpInfo"), dict):
-                        h_list = treasure_ctrl.setdefault("helpInfo", [])
-                        if isinstance(h_list, list):
-                            h_list.append(rsp["newHelpInfo"])
-                    else:
-                        h_list = treasure_ctrl.setdefault("helpInfo", [])
-                        if isinstance(h_list, list):
-                            h_list.append({
-                                "ownUid": helped_uid,
-                                "index": helped_idx,
-                                "isHelped": True,
-                                "canReceive": False,
-                            })
-
-                    self.log(f"✅ تمت مساعدة كنز عضو التحالف بنجاح.")
-                    actions_done.append(f"مساعدة عضو UID={helped_uid}")
+                        _release_treasure_box(alliance_id, helped_uid, helped_idx)
 
         if actions_done:
             return True, "تم إنجاز: " + "، ".join(actions_done)
@@ -908,13 +1062,22 @@ class AllianceTask(BaseTask):
                         else:
                             self.log(f"🚀 بدء تنفيذ {planned_count} تبرع بـ {res_label} للتقنية #{target_sciid} (التكلفة: {unit_cost:,} | المتاح: {initial_res:,})...")
                         for i in range(planned_count):
-                            if i > 0 and unit_cost > 0:
-                                live_res = self.get_resource_balance(res_id)
-                                est_res = max(0, initial_res - (total_donated_free * unit_cost))
-                                effective_res = min(live_res, est_res)
-                                if effective_res < unit_cost:
-                                    self.log(f"ℹ️ رصيد {res_label} لم يعد كافياً ({effective_res:,} < {unit_cost:,}) بعد {total_donated_free} تبرع — توقف آمن (0-Network).")
+                            if i > 0:
+                                # فحص مسبق بـ 0-Network بعد كل تبرع مطابقاً لـ AllianceScienceInfoView:showFull:
+                                # إذا اكتملت نجوم التقنية أثناء الحلقة (عبر NOTIFY_ALLIANCE -> scienceinfo) نخرج فوراً بدون 7036
+                                if not self._is_science_id_open_in_memory(target_sciid):
+                                    self.log(
+                                        f"⭐ اكتملت نجوم التقنية #{target_sciid} بعد {total_donated_free} تبرع "
+                                        f"— خروج فوري من التبرع بأمان (0-Network)."
+                                    )
                                     break
+                                if unit_cost > 0:
+                                    live_res = self.get_resource_balance(res_id)
+                                    est_res = max(0, initial_res - (total_donated_free * unit_cost))
+                                    effective_res = min(live_res, est_res)
+                                    if effective_res < unit_cost:
+                                        self.log(f"ℹ️ رصيد {res_label} لم يعد كافياً ({effective_res:,} < {unit_cost:,}) بعد {total_donated_free} تبرع — توقف آمن (0-Network).")
+                                        break
 
                             r_donate = await self.safe_query('1010', '48', {
                                 "sciid": target_sciid,
@@ -943,7 +1106,7 @@ class AllianceTask(BaseTask):
                                 if err_code == '7034':
                                     self.log(f"⏳ وصل شريط الانتظار إلى الحد الأقصى (كود 7034).")
                                 elif err_code == '7036':
-                                    self.log("ℹ️ جميع تقنيات التحالف مكتملة النجوم وبانتظار ترقية البحث من القائد (R4/R5) — تم التجاوز بأمان.")
+                                    self.log(f"ℹ️ اكتملت نجوم التقنية #{target_sciid} وبانتظار ترقية البحث من القائد (R4/R5) — خروج فوري من التبرع بأمان.")
                                 elif total_donated_free == 0:
                                     self.log(f"ℹ️ تعذر التبرع حالياً (كود السيرفر: {err_code}).")
                                 else:
