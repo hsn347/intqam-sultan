@@ -1092,12 +1092,15 @@ function TaskTabContentInner({
 
       const selectedResKey = String(gr.resource || RES_KEY_BY_V[Number(gr.res_type)] || 'wood').toLowerCase()
       const selectedResV = V_BY_RES_KEY[selectedResKey] ?? 3
-      const gatherLevel = Number(gr.level ?? 0)
+      // السقف الرسمي لمستوى البحث في خريطة المملكة (worldMapMonsterSearch.lua: الذهب 7، البقية 8)
+      const maxGatherLevel = selectedResKey === 'gold' ? 7 : 8
+      const gatherLevel = Math.min(Math.max(0, Number(gr.level ?? 0)), maxGatherLevel)
 
       const updateGatherResources = (patch: Record<string, unknown>, delayMs = 200) => {
         const nextGr = { ...gr, ...patch }
         const nextKey = String(nextGr.resource || 'wood').toLowerCase()
-        const nextLv = Number(nextGr.level ?? 0)
+        const nextMaxLv = nextKey === 'gold' ? 7 : 8
+        const nextLv = Math.min(Math.max(0, Number(nextGr.level ?? 0)), nextMaxLv)
         const nextEnabled = Boolean(nextGr.enabled)
         update(
           'march_manager',
@@ -1162,7 +1165,7 @@ function TaskTabContentInner({
                 <Stepper
                   value={gatherLevel}
                   min={0}
-                  max={10}
+                  max={maxGatherLevel}
                   formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
                   onChange={v => updateGatherResources({ level: v })}
                 />
@@ -1218,7 +1221,7 @@ function TaskTabContentInner({
           onToggle={toggle('train')}
           comingSoon={false}
         >
-          {/* 4 صفوف ثابتة (نوع واحد لكل صف): عدّاد المستوى من 0 (متوقف) إلى 10 */}
+          {/* 4 صفوف ثابتة (نوع واحد لكل صف): عدّاد المستوى من 0 (متوقف) إلى 12 */}
           {/* عند إلغاء التدريب ككل: كل الصفوف مقفلة وباهتة حتى يُعاد تفعيله */}
           <div
             inert={!tr.enabled}
@@ -1266,7 +1269,7 @@ function TaskTabContentInner({
                         compact
                         value={level}
                         min={1}
-                        max={10}
+                        max={12}
                         onChange={v => setLevel(key, v)}
                       />
                     ) : (

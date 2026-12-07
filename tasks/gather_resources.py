@@ -33,6 +33,7 @@ from tasks.march_manager import (
     MarchManagerTask,
     RESOURCE_SEARCH_ALIASES,
     WORLD_RESOURCE_MAX_CAPACITY,
+    WORLD_RESOURCE_MAX_SEARCH_LEVEL,
 )
 
 # الحد الأدنى لمستوى القلعة لفتح جمع كل مورد (من سورس اللعبة الرسمي resource.lua)
@@ -105,19 +106,24 @@ class GatherResourcesTask(MarchManagerTask):
         cap = self._safe_int(get_march_capacity_no_heroes(self._get_live_snapshot(), now=int(time.time())), 0)
         return cap if cap > 0 else 1000
 
-    def _resolve_smart_resource_level(self) -> int:
-        """تحديد مستوى بلاطة المورد الابتدائي: من الإعدادات أو تلقائياً حسب مستوى القلعة."""
+    def _resolve_smart_resource_level(self, res_key: Optional[str] = None) -> int:
+        """تحديد مستوى بلاطة المورد الابتدائي ضمن السقف الرسمي للمورد (worldMapMonsterSearch.lua)."""
+        res_code = RESOURCE_SEARCH_ALIASES.get(str(res_key or "").strip().lower(), (0, ""))[0]
+        max_allowed = WORLD_RESOURCE_MAX_SEARCH_LEVEL.get(res_code, 8) if res_code else 8
+
         raw = self.config.get("resource_level", self.config.get("level"))
         if raw is None or str(raw).strip().lower() in ("", "0", "auto", "none"):
             c_lv = self._safe_int(getattr(self, "castle_level", 1), 1)
             if c_lv >= 23:
-                return 8
-            if c_lv >= 16:
-                return 7
-            if c_lv >= 10:
-                return 6
-            return 4
-        return max(2, min(10, self._safe_int(raw, 6)))
+                smart_lv = 8
+            elif c_lv >= 16:
+                smart_lv = 7
+            elif c_lv >= 10:
+                smart_lv = 6
+            else:
+                smart_lv = 4
+            return min(smart_lv, max_allowed)
+        return max(2, min(max_allowed, self._safe_int(raw, min(6, max_allowed))))
 
     async def can_run(self) -> Tuple[bool, str]:
         """الفحص القبلي للجاهزية (0-Network): يسمح بالدخول في daily_tasks إذا كان هناك فيلق وحوش للانتظار."""
@@ -442,6 +448,7 @@ class GatherResourcesTask(MarchManagerTask):
             )
 
         _res_code, res_key = RESOURCE_SEARCH_ALIASES[raw_res]
+        start_level = self._resolve_smart_resource_level(res_key)
         unlocked, c_lv, req_lv = self._is_resource_unlocked_for_castle(res_key)
         if not unlocked:
             return TaskResult(

@@ -54,11 +54,16 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
         monster_type: (rawHm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
         monster_level: Number(rawHm.monster_level ?? 0) || 0,
       },
-      gather_resources: {
-        enabled: Boolean(rawGr.enabled ?? false),
-        resource: typeof rawGr.resource === 'string' && rawGr.resource.trim() ? rawGr.resource : 'wood',
-        level: Number(rawGr.level ?? 0) || 0,
-      },
+      gather_resources: (() => {
+        const res = typeof rawGr.resource === 'string' && rawGr.resource.trim() ? rawGr.resource.trim().toLowerCase() : 'wood'
+        const maxLv = res === 'gold' ? 7 : 8
+        const rawLv = Number(rawGr.level ?? 0) || 0
+        return {
+          enabled: Boolean(rawGr.enabled ?? false),
+          resource: res,
+          level: Math.min(Math.max(0, rawLv), maxLv),
+        }
+      })(),
     }
   }
 

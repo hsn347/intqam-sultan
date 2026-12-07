@@ -7,6 +7,7 @@ api_server.py — خادم FastAPI لإدارة ومراقبة بوتات انت
 مستقل بنسبة 100% عن المحاكيات ولا يحتاج أي ADB أو Frida.
 
 التشغيل:
+python "E:\whiteout_survival\core\game_client.py" --email "hsnynytyy@gmail.com" --password "asdfghjkl150"
   python api_server.py
   python api_server.py --port 8765
 ═════════════════════════════════════════════════════════════════════════════════════

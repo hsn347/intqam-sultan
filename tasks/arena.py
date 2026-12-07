@@ -244,22 +244,9 @@ class ArenaTask(BaseTask):
                 total_arena_soldiers += take
                 remaining_cap -= take
 
-        # احتياطي: إذا لم يوجد جنود بالذاكرة لحظياً نستخدم التشكيلة المحفوظة مقصوصة على سعة الحلبة
-        if not army_info and isinstance(saved_army, list) and len(saved_army) > 0:
-            rem_saved = arena_cap if arena_cap > 0 else float("inf")
-            for itm in saved_army:
-                if rem_saved <= 0:
-                    break
-                if isinstance(itm, dict):
-                    sid = self._safe_int(itm.get("id"), 0)
-                    num = self._safe_int(itm.get("num"), 0)
-                    take = int(min(num, rem_saved)) if sid > 0 and num > 0 else 0
-                    if take > 0:
-                        army_info.append({"id": sid, "num": take})
-                        dynamic_army_power += take * mgr._get_soldier_combat_power(sid, sid % 100)
-                        total_arena_soldiers += take
-                        if rem_saved != float("inf"):
-                            rem_saved -= take
+        # مطابق لمنطق العميل الرسمي (ArenaTeamSetViewPanel.lua:288-302, 366-367):
+        # لا نُرسل التشكيلة المحفوظة القديمة (saved_army) عند خلو القلعة من الجنود الأحياء (ALL_ARMY = 0)
+        # لأن السيرفر يرفض الجنود غير الموجودين فعلياً بكود Err_ARENA_NOT_SOLDIERS (852004).
 
         saved_army_power = 0.0
         if isinstance(saved_army, list):
@@ -556,8 +543,12 @@ class ArenaTask(BaseTask):
         my_dynamic_fc = max(formation["my_dynamic_fc"], server_def_fc, live_fc)
 
         if not army_info:
-            self.log("ℹ️ لا توجد قوات متاحة ولا تشكيلة حلبة محفوظة — تم التجاوز بأمان.")
-            return TaskResult.skip("لا توجد قوات لتشكيل جيش الحلبة")
+            self.log("ℹ️ لا توجد قوات حية بالقلعة (ALL_ARMY = 0) — تم تخطي التحديات بأمان بدون لمس السيرفر (0-Network).")
+            if claimed_rank_rewards:
+                return TaskResult.ok(
+                    f"تم استلام جوائز ترتيب {arena_name} التراكمية (تخطي التحدي: لا توجد قوات حية بالقلعة)"
+                )
+            return TaskResult.skip("لا توجد قوات حية بالقلعة لتشكيل جيش الحلبة")
 
         self.log(
             f"🛡️ [الحلبة] تجهيز أقوى تشكيلة هجوم: {total_arena_soldiers:,}/{arena_cap:,} جندي "

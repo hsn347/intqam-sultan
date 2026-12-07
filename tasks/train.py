@@ -8,11 +8,11 @@ tasks/train.py — مهمة تدريب الجنود والفخاخ في الثك
   - طوابير التدريب:   queueCtrl['1203'..'1207']
 
 المباني وأنواع القوات:
-  1. 🛡️ المشاة (Infantry):    bid = "118" | armyid = 401..410 (مستوى 1..10)
-  2. 🐎 الخيالة (Cavalry):     bid = "116" | armyid = 501..510 (مستوى 1..10)
-  3. 🏹 الرماة (Archers):      bid = "117" | armyid = 601..610 (مستوى 1..10)
-  4. 🚜 العربات (Chariots):    bid = "119" | armyid = 701..710 (مستوى 1..10)
-  5. 🏰 حصن الحرب (Fortress):  bid = "120" | armyid = 801..824 (فخاخ)
+  1. 🛡️ المشاة (Infantry):    bid = "118" | base = 401..412 (مستوى 1..12 + معرفات الهيبة/النجوم)
+  2. 🐎 الخيالة (Cavalry):     bid = "116" | base = 501..512 (مستوى 1..12 + معرفات الهيبة/النجوم)
+  3. 🏹 الرماة (Archers):      bid = "117" | base = 601..612 (مستوى 1..12 + معرفات الهيبة/النجوم)
+  4. 🚜 العربات (Chariots):    bid = "119" | base = 701..712 (مستوى 1..12 + معرفات الهيبة/النجوم)
+  5. 🏰 حصن الحرب (Fortress):  bid = "120" | armyid = 801..825 (فخاخ)
 
 المزايا المعمارية (Revenge of Sultans Architecture):
   - 0-Network Direct Read: استعلام فوري من الذاكرة الحية بصفر طلبات شبكية استباقية.
@@ -45,7 +45,7 @@ from tasks.base_task import BaseTask, TaskResult
 
 # جدول تكاليف موارد تدريب الوحدات الرسمي المدمج مباشرة في الذاكرة (من armyinfo.lua)
 _ARMY_COSTS: Dict[str, Dict[str, int]] = {
-    # المشاة (Infantry 401..410)
+    # المشاة (Infantry 401..412 — جميع نسخ الهيبة والنجوم تشترك في نفس التكلفة لكل رتبة)
     "401": {"1002": 60},
     "402": {"1002": 100},
     "403": {"1002": 120, "1003": 30},
@@ -56,7 +56,9 @@ _ARMY_COSTS: Dict[str, Dict[str, int]] = {
     "408": {"1002": 440, "1003": 100, "1004": 40, "1005": 5},
     "409": {"1002": 510, "1003": 200, "1004": 50, "1005": 8},
     "410": {"1002": 640, "1003": 300, "1004": 70, "1005": 10},
-    # الخيالة (Cavalry 501..510)
+    "411": {"1002": 800, "1003": 400, "1004": 100, "1005": 20},
+    "412": {"1002": 1000, "1003": 500, "1004": 130, "1005": 30, "1027": 20},
+    # الخيالة (Cavalry 501..512)
     "501": {"1002": 60},
     "502": {"1002": 100},
     "503": {"1002": 150},
@@ -67,7 +69,9 @@ _ARMY_COSTS: Dict[str, Dict[str, int]] = {
     "508": {"1002": 400, "1003": 100, "1004": 35, "1005": 8},
     "509": {"1002": 550, "1003": 150, "1004": 40, "1005": 11},
     "510": {"1002": 700, "1003": 240, "1004": 50, "1005": 15},
-    # الرماة (Archers 601..610)
+    "511": {"1002": 850, "1003": 350, "1004": 70, "1005": 25},
+    "512": {"1002": 1000, "1003": 460, "1004": 100, "1005": 40, "1027": 20},
+    # الرماة (Archers 601..612)
     "601": {"1002": 60},
     "602": {"1002": 90, "1003": 10},
     "603": {"1002": 130, "1003": 20},
@@ -78,7 +82,9 @@ _ARMY_COSTS: Dict[str, Dict[str, int]] = {
     "608": {"1002": 600, "1003": 110, "1004": 20, "1005": 3},
     "609": {"1002": 800, "1003": 150, "1004": 25, "1005": 4},
     "610": {"1002": 1000, "1003": 300, "1004": 30, "1005": 5},
-    # العربات (Chariots 701..710)
+    "611": {"1002": 1100, "1003": 400, "1004": 60, "1005": 15},
+    "612": {"1002": 1300, "1003": 550, "1004": 90, "1005": 25, "1027": 20},
+    # العربات (Chariots 701..712)
     "701": {"1002": 35, "1003": 25},
     "702": {"1002": 60, "1003": 40},
     "703": {"1002": 90, "1003": 60},
@@ -89,6 +95,8 @@ _ARMY_COSTS: Dict[str, Dict[str, int]] = {
     "708": {"1002": 420, "1003": 252, "1004": 14, "1005": 6},
     "709": {"1002": 570, "1003": 342, "1004": 17, "1005": 8},
     "710": {"1002": 780, "1003": 468, "1004": 20, "1005": 10},
+    "711": {"1002": 950, "1003": 550, "1004": 50, "1005": 20},
+    "712": {"1002": 1150, "1003": 680, "1004": 75, "1005": 30, "1027": 20},
     # الفخاخ (Traps 801..825 — القيم الحرفية من armyinfo.lua)
     "801": {"1002": 250},
     "802": {"1002": 500},
@@ -138,11 +146,28 @@ _TARGET_RELATIONS: Dict[int, List[int]] = {
     14: [14, 5, 1], # عربات حربية زوجي (Chariots Even: 702, 704, 706, 708, 710)
 }
 
+def get_army_unit_cost(armyid: int) -> Optional[Dict[str, int]]:
+    """
+    جلب تكلفة الموارد لكل وحدة جندي من الجدول الرسمي (armyinfo.lua).
+    يدعم كلاً من المعرّفات الأساسية (401..712) ومعرّفات الهيبة والنجوم (10004411, 7010009412)
+    عبر تطبيعها إلى المعرّف الأساسي المكون من 3 أرقام (armyid % 1000).
+    """
+    aid_str = str(armyid)
+    cost = _ARMY_COSTS.get(aid_str)
+    if cost is not None:
+        return cost
+    try:
+        base_key = str(int(armyid) % 1000)
+        return _ARMY_COSTS.get(base_key)
+    except (ValueError, TypeError):
+        return None
+
+
 def _get_target_for_armyid(armyid: int) -> int:
-    """تحديد الهدف الدقيق للسمات العسكرية بحسب نوع ورتبة الجندي (زوجي/فردي)."""
-    aid = int(armyid)
-    prefix = aid // 100
-    tier = aid % 100
+    """تحديد الهدف الدقيق للسمات العسكرية بحسب نوع ورتبة الجندي (يدعم المعرّفات العادية والهيبة والنجوم)."""
+    base = int(armyid) % 1000
+    prefix = base // 100
+    tier = base % 100
     if prefix == 4:
         return 8 if tier % 2 == 1 else 7
     elif prefix == 5:
@@ -164,7 +189,7 @@ BUILDING_TROOP_MAP: Dict[str, Dict[str, Any]] = {
         "name_en": "Infantry",
         "icon": "🛡️",
         "prefix": 400,
-        "max_level": 10,
+        "max_level": 12,
         "queue_type": "1203",
     },
     "cavalry": {
@@ -173,7 +198,7 @@ BUILDING_TROOP_MAP: Dict[str, Dict[str, Any]] = {
         "name_en": "Cavalry",
         "icon": "🐎",
         "prefix": 500,
-        "max_level": 10,
+        "max_level": 12,
         "queue_type": "1204",
     },
     "archers": {
@@ -182,7 +207,7 @@ BUILDING_TROOP_MAP: Dict[str, Dict[str, Any]] = {
         "name_en": "Archers",
         "icon": "🏹",
         "prefix": 600,
-        "max_level": 10,
+        "max_level": 12,
         "queue_type": "1205",
     },
     "chariots": {
@@ -191,7 +216,7 @@ BUILDING_TROOP_MAP: Dict[str, Dict[str, Any]] = {
         "name_en": "Chariots",
         "icon": "🚜",
         "prefix": 700,
-        "max_level": 10,
+        "max_level": 12,
         "queue_type": "1206",
     },
     "fortress": {
@@ -218,20 +243,73 @@ TYPE_ALIASES: Dict[str, str] = {
     "fortress": "fortress", "traps": "fortress", "trap": "fortress", "فخاخ": "fortress", "الفخاخ": "fortress", "حصن": "fortress", "8": "fortress", "120": "fortress",
 }
 
-# مستويات فتح الرتب العسكرية في الثكنات (رسمياً من build118.lua و build119.lua)
+# مستويات فتح الرتب العسكرية في الثكنات (رسمياً من build116..119.lua و armyinfo.lua)
+# مستوى الهيبة = floor((blv - 30) / 10): هيبة 5 = blv 80 (تفتح T11)، هيبة 10 = blv 130 (تفتح T12)
 TIER_UNLOCK_BUILDING_LEVEL = {
     1: 1, 2: 4, 3: 7, 4: 10, 5: 13,
     6: 16, 7: 19, 8: 22, 9: 26, 10: 30,
-    11: 30, 12: 30
+    11: 80,   # هيبة 5 (wlv=5)
+    12: 130,  # هيبة 10 (wlv=10)
 }
 
+# الحد الأقصى لمستوى الهيبة والنجوم المدعومة رسمياً في armyinfo.lua
+_MAX_WAR_LV = 10
+_MAX_STAR_LV = 70
+_T11_STAR_MIN_WLV = 8    # blv >= 110 (هيبة 8)
+_T11_STAR_MIN_LV = 17    # buildstar116..119.lua: starlv=17 يفتح {star}1000{wlv-1}x11
+_T12_STAR_MIN_WLV = 10   # blv >= 130 (هيبة 10)
+_T12_STAR_MIN_LV = 54    # buildstar116..119.lua: starlv=54 يفتح {star}10009x12
+
+
 def get_max_unlocked_tier(building_lv: int) -> int:
-    """معرفة أقصى مستوى جندي مفتوح بناءً على مستوى الثكنة."""
+    """معرفة أقصى مستوى جندي مفتوح بناءً على مستوى الثكنة الفعلي (شاملاً الهيبة حتى T12)."""
     max_t = 1
     for tier, req_lv in TIER_UNLOCK_BUILDING_LEVEL.items():
         if building_lv >= req_lv:
             max_t = max(max_t, tier)
     return max_t
+
+
+def resolve_army_id(prefix: int, tier: int, building_lv: int, star_lv: int = 0) -> int:
+    """
+    حساب معرّف الجندي الرسمي (armyID) مطابقاً حرفياً لعميل اللعبة (armyltCtrl.getTrainArmyIDList
+    و serviceFunctions.transformArmyID و buildLogic.transformBuildLvToWarLv):
+      - الفخاخ (prefix=800): ترجع prefix + tier مباشرة.
+      - ثكنة عادية (lv < 40, wlv=0): ترجع base_3digit (مثل 401..410).
+      - ثكنة هيبة (lv >= 40, wlv=1..10):
+          base_prestige = 10000000 + (wlv - 1) * 1000 + base_3digit
+        مع ترقية النجوم تلقائياً عند توفر شرط اللعبة:
+          - T11: إذا wlv >= 8 و star_lv >= 17 -> {min(star_lv, 70)}1000{wlv-1}{base}
+          - T12: إذا wlv >= 10 و star_lv >= 54 -> {min(star_lv, 70)}10009{base}
+    """
+    prefix_i = int(prefix)
+    tier_i = max(1, int(tier))
+    blv = int(building_lv or 0)
+    slv = max(0, int(star_lv or 0))
+
+    if prefix_i == 800:
+        return prefix_i + tier_i
+
+    # صمام أمان: عدم تجاوز أعلى رتبة مفتوحة فعلياً لمستوى الثكنة
+    tier_i = min(tier_i, get_max_unlocked_tier(blv))
+    base_3digit = prefix_i + tier_i
+
+    if blv < 40:
+        return base_3digit
+
+    wlv = min(_MAX_WAR_LV, (blv - 30) // 10)
+    if wlv < 1:
+        return base_3digit
+
+    prestige_id = 10_000_000 + (wlv - 1) * 1000 + base_3digit
+
+    if tier_i == 11 and wlv >= _T11_STAR_MIN_WLV and slv >= _T11_STAR_MIN_LV:
+        return min(slv, _MAX_STAR_LV) * 100_000_000 + prestige_id
+
+    if tier_i == 12 and wlv >= _T12_STAR_MIN_WLV and slv >= _T12_STAR_MIN_LV:
+        return min(slv, _MAX_STAR_LV) * 100_000_000 + prestige_id
+
+    return prestige_id
 
 
 # ════════════════════════════════════════════════════════════════════
@@ -488,8 +566,9 @@ class TrainTask(BaseTask):
                     try:
                         lvl_num = int(v)
                         if lvl_num > 0:
+                            max_lvl = int(BUILDING_TROOP_MAP[canon].get("max_level", 12))
                             selected.append(canon)
-                            target_lvls[canon] = lvl_num
+                            target_lvls[canon] = min(lvl_num, max_lvl)
                     except (ValueError, TypeError):
                         pass
             # إذا تم تمرير قاموس levels صراحة، نعتمد نتيجته بدقة وفق رغبة المستخدم
@@ -526,17 +605,30 @@ class TrainTask(BaseTask):
 
         return True, ""
 
-    def _get_building_info(self, bid: str) -> Tuple[int, int]:
-        """استخراج مستوى وحالة المبنى من الذاكرة الحية (cityCtrl.blist)."""
+    def _get_building_details(self, bid: str) -> Tuple[int, int, int]:
+        """
+        استخراج (المستوى lv، مستوى النجوم starLv، حالة المبنى state) من الذاكرة الحية (cityCtrl.blist)
+        مطابقاً لدالتي cityCtrl:getBuildMaxLv و cityCtrl:getBuildMaxStarLv.
+        """
         city_ctrl = self.get_ctrl("cityCtrl")
         blist = city_ctrl.get("blist", []) if isinstance(city_ctrl, dict) else []
+        best_lv, best_star, best_state = 0, 0, 0
         for b in blist:
             if not isinstance(b, dict):
                 continue
             binfo = b.get("binfo", b) if isinstance(b.get("binfo"), dict) else b
             if str(binfo.get("bid")) == str(bid):
-                return int(binfo.get("lv", 0) or 0), int(binfo.get("state", 0) or 0)
-        return 0, 0
+                lv = int(binfo.get("lv", 0) or 0)
+                star_lv = int(binfo.get("starLv", 0) or 0)
+                state = int(binfo.get("state", 0) or 0)
+                if lv > best_lv or (lv == best_lv and star_lv >= best_star):
+                    best_lv, best_star, best_state = lv, star_lv, state
+        return best_lv, best_star, best_state
+
+    def _get_building_info(self, bid: str) -> Tuple[int, int]:
+        """استخراج مستوى وحالة المبنى من الذاكرة الحية (cityCtrl.blist)."""
+        lv, _, state = self._get_building_details(bid)
+        return lv, state
 
     def _calculate_auto_army_count(
         self,
@@ -550,9 +642,8 @@ class TrainTask(BaseTask):
           2. سعة التدريب القصوى (خيام الجيش + مهارات الأمير + السمات العسكرية).
           3. الناتج = min(canTrain, resTrain).
         """
-        aid_str = str(armyid)
-        # جدول تكاليف الموارد المعتمد مباشرة في الذاكرة (من armyinfo.lua)
-        cost_res = _ARMY_COSTS.get(aid_str)
+        # جدول تكاليف الموارد المعتمد مباشرة في الذاكرة (من armyinfo.lua — يدعم المعرّفات الأساسية والهيبة والنجوم)
+        cost_res = get_army_unit_cost(armyid)
         city_ctrl = self.get_ctrl("cityCtrl")
         reslist = (city_ctrl.get("reslist") or city_ctrl.get("resList") or {}) if isinstance(city_ctrl, dict) else {}
 
@@ -571,7 +662,7 @@ class TrainTask(BaseTask):
         # 1. سقف الموارد (resTrain) مع سقف محلي يمنع إعادة إنفاق موارد ثكنة سابقة قبل وصول NOTIFY_CITY
         res_train = 999999999
         missing_res = []
-        res_names = {"1002": "طعام", "1003": "خشب", "1004": "حديد", "1005": "فضة", "1006": "ذهب"}
+        res_names = {"1002": "طعام", "1003": "خشب", "1004": "حديد", "1005": "فضة", "1006": "ذهب", "1027": "بلور"}
 
         for resid_str, cost_per_unit in cost_res.items():
             r_key = str(resid_str)
@@ -951,7 +1042,7 @@ class TrainTask(BaseTask):
             b_name = meta["name_ar"]
             b_icon = meta["icon"]
 
-            b_lv, b_state = self._get_building_info(bid)
+            b_lv, b_star_lv, b_state = self._get_building_details(bid)
             if b_lv <= 0:
                 self.log(f"⚠️ المبنى {b_icon} [{b_name}] (bid={bid}) غير مبني في القلعة.")
                 continue
@@ -971,13 +1062,13 @@ class TrainTask(BaseTask):
                 busy_summary.append({"type": b_name, "bid": bid, "remaining_seconds": rem_s})
                 continue
 
-            # تحديد رتبة الجندي المتاحة
-            target_level = self.target_levels.get(t_key, 10)
+            # تحديد رتبة الجندي المتاحة فعلياً ومعرّفه الرسمي (شاملاً الهيبة والنجوم)
+            target_level = min(int(self.target_levels.get(t_key, 10)), int(meta.get("max_level", 12)))
             max_unlocked_tier = get_max_unlocked_tier(b_lv)
             effective_tier = min(target_level, max_unlocked_tier)
 
             prefix = meta["prefix"]
-            armyid = prefix + effective_tier
+            armyid = resolve_army_id(prefix, effective_tier, b_lv, b_star_lv)
 
             # حساب الحد الأقصى للموارد والسعة من الذاكرة الحية (مع سقف الموارد المتبقية في الدورة)
             calc = self._calculate_auto_army_count(bid, armyid, res_ceiling=res_ceiling)
@@ -1009,14 +1100,14 @@ class TrainTask(BaseTask):
                 self.log("🛑 تم إيقاف بقية الثكنات في هذه الدورة بعد رفضين (4004) لحماية القلعة.")
                 break
 
-            self.log(f"🚀 بدء تدريب {b_icon} [{b_name}] (مستوى {effective_tier}) | المستهدف: {initial_count} وحدة...")
+            self.log(f"🚀 بدء تدريب {b_icon} [{b_name}] (مستوى {effective_tier} | armyid={armyid}) | المستهدف: {initial_count} وحدة...")
             success, actual_count, err_reason = await self._train_adaptive(bid, armyid, initial_count, calc)
 
             if success:
                 # تحديث السقف المحلي للموارد المنفقة (قراءة فقط — دون تعديل init_data)
                 city_ctrl_now = self.get_ctrl("cityCtrl")
                 reslist_now = (city_ctrl_now.get("reslist") or city_ctrl_now.get("resList") or {}) if isinstance(city_ctrl_now, dict) else {}
-                for r_id, unit_cost in (_ARMY_COSTS.get(str(armyid)) or {}).items():
+                for r_id, unit_cost in (get_army_unit_cost(armyid) or {}).items():
                     r_key = str(r_id)
                     cur_v = float(reslist_now.get(r_key, 0) or 0)
                     if r_key in res_ceiling:

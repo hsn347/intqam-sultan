@@ -34,6 +34,8 @@ from tasks.train import (
     BUILDING_TROOP_MAP,
     TrainTask,
     check_barracks_busy,
+    get_army_unit_cost,
+    resolve_army_id,
     sync_training_queue_in_memory,
     TYPE_ALIASES,
 )
@@ -276,7 +278,7 @@ class DailyTrainTask(BaseTask):
                 continue
 
             # ج) التحقق من وجود المبنى ومستواه وحالته (عدم كونه قيد البناء/الترقية/الهدم — BUILD_STATE 1,2,3)
-            b_lv, b_state = self._train_engine._get_building_info(bid)
+            b_lv, b_star_lv, b_state = self._train_engine._get_building_details(bid)
             if b_lv <= 0:
                 self.log(f"⚠️ المبنى {t_icon} [{t_name}] (bid={bid}) غير مبني في القلعة.")
                 continue
@@ -284,6 +286,10 @@ class DailyTrainTask(BaseTask):
                 self.log(f"⏳ {t_icon} [{t_name}] قيد البناء/الترقية حالياً (state={b_state}) — تم التخطي (0-Network).")
                 busy_list.append(t_name)
                 continue
+
+            # تحديد المعرّف الرسمي لرتبة 1 (يدعم معرّف الهيبة الرسمي للثكنات lv >= 40 ويبقي الفخاخ 801 كما هي)
+            base_prefix = (int(armyid) // 100) * 100
+            armyid = resolve_army_id(base_prefix, int(armyid) % 100, b_lv, b_star_lv)
 
             # د) فحص انشغال المبنى بالتدريب حالياً من الذاكرة الحية (0-Network Pre-flight)
             is_busy, rem_s, busy_desc = check_barracks_busy(self.conn, bid, now_ts)
@@ -316,7 +322,7 @@ class DailyTrainTask(BaseTask):
                 # تحديث السقف المحلي للموارد المنفقة (قراءة فقط — دون تعديل init_data)
                 city_ctrl_now = self.get_ctrl("cityCtrl")
                 reslist_now = (city_ctrl_now.get("reslist") or city_ctrl_now.get("resList") or {}) if isinstance(city_ctrl_now, dict) else {}
-                for r_id, unit_cost in (_ARMY_COSTS.get(str(armyid)) or {}).items():
+                for r_id, unit_cost in (get_army_unit_cost(armyid) or {}).items():
                     r_key = str(r_id)
                     cur_v = float(reslist_now.get(r_key, 0) or 0)
                     if r_key in res_ceiling:

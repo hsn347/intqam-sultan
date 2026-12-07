@@ -12,12 +12,12 @@ tasks/flower.py — مهمة إهداء الزهور التلقائية لإتم
      - إرسال كامل الكمية المطلوبة دفعة واحدة في طلب شبكي موحد (flowerNum = N).
      - تقليل طلبات الشبكة بنسبة 90% وتقليص زمن التنفيذ من 15 ثانية إلى أقل من ثانية واحدة.
      - حلقة تحقق ذاتي بعدية (Feedback Loop) للتأكد من وصول عداد النشاط اليومي إلى 10/10.
-  3. استهداف مباشر وموثوق من لوحة المملكة (Kingdom Rankings Only):
-     - المستوى 1: لوحة "ترتيب الزهور" في المملكة (Kingdom Flower Rankings) عبر CMD 1029/2 (type=10) حصراً.
-     - المستوى 2: لوحة نشاط الزهور العام (Flower Activity Rankings) عبر CMD 2030/10 احتياطياً.
-     - المستوى 3: قلاع المستخدم الأخرى داخل نفس المملكة احتياطياً.
-  4. فحص شفاف وصفر-شبكة لمخزون الحقيبة (0-Network Cache Read & Update):
-     - قراءة وتحديث أرصدة كافة حزم الزهور مباشرة في الذاكرة الحية لمنع أي تعارض.
+  3. استهداف مباشر وآمن داخل نفس المملكة فقط (0-Network أولاً):
+     - المستوى 1 (0-Network): أعضاء التحالف من الذاكرة الحية (allianceCtrl.allianceInfo.memberlist).
+     - المستوى 2 (0-Network): قلاع البوت الأخرى داخل نفس المملكة من castles.db (عبر castle_info).
+     - المستوى 3 (نادر للقلع المنفردة تماماً): لوحة ترتيب قوة الأمراء في المملكة عبر CMD 1029/2 (type=3).
+  4. فحص شفاف وصفر-شبكة لمخزون الحقيبة وحالة المملكة (0-Network Read-Only):
+     - فحص بوابة العميل الرسمي lordInfoCtrl.flowerSysInfo.same، وقراءة الحقيبة والنشاط اليومي بدون تعديل يدوي للذاكرة.
 """
 
 from __future__ import annotations
@@ -79,6 +79,11 @@ FLOWER_TIER_ORDER = [
 DAILY_QUEST_FLOWER_TYPE = 8
 MAX_DAILY_FLOWERS = 10
 
+# نوع لوحة ترتيب قوة الأمراء داخل المملكة (lordRankingsDef.lordPower في lordDef.lua:14)
+RANK_TYPE_LORD_POWER = 3
+# الحد الأدنى لمرشحي التحالف قبل استدعاء المستوى 2 من قاعدة البيانات كاحتياطي بنفس الدورة
+MIN_ZERO_NET_CANDIDATES = 3
+
 
 class FlowerTask(BaseTask):
     """
@@ -107,23 +112,50 @@ class FlowerTask(BaseTask):
 
         return True, ""
 
+    def _check_flower_home_kingdom(self) -> Tuple[bool, str]:
+        """
+        فحص بوابة العميل الرسمي (0-Network Read-Only) للتحقق من وجود القلعة في مملكتها الأصلية
+        عبر lordInfoCtrl.flowerSysInfo.same مطابقاً لـ itemLogic.lua:759 و flowerSendViewPanel.lua:49.
+        """
+        lord_info = self.get_ctrl("lordInfoCtrl")
+        if not isinstance(lord_info, dict) or not lord_info:
+            return False, "متحكم lordInfoCtrl غير محمّل في الذاكرة الحية بعد."
+
+        flower_sys_info = lord_info.get("flowerSysInfo")
+        if isinstance(flower_sys_info, dict) and "same" in flower_sys_info:
+            if not bool(flower_sys_info.get("same")):
+                return (
+                    False,
+                    "القلعة خارج مملكتها الأصلية حالياً (flowerSysInfo.same=False) — لا يمكن إهداء الزهور المحلية.",
+                )
+        return True, ""
+
+    def _is_backpack_loaded(self) -> bool:
+        """التحقق (0-Network) من تحميل متحكم الحقيبة فعلياً في الذاكرة الحية."""
+        init_data = self.init_data
+        if isinstance(init_data, dict):
+            for key in ("backpackCtrl", "bagCtrl"):
+                if key in init_data and isinstance(init_data.get(key), dict):
+                    return True
+        if self.conn and hasattr(self.conn, "get_ctrl"):
+            for key in ("backpackCtrl", "bagCtrl"):
+                c = self.conn.get_ctrl(key)
+                if isinstance(c, dict) and bool(c):
+                    return True
+        return False
+
     async def _get_daily_quest_flower_count(self) -> int:
         """
         قراءة عدد الزهور المهداة اليوم المسجلة في نظام النشاط اليومي من الذاكرة الحية (0-Network).
-        تُقرأ مباشرة من متحكم everydayTaskCtrl دون إرسال أي استعلام للسيرفر.
+        تعتمد على BaseTask.get_daily_quest_state مع مراعاة منتصف ليل UTC دون تعديل الذاكرة.
         """
-        everyday_ctrl = self.get_ctrl("everydayTaskCtrl") or {}
-        if isinstance(everyday_ctrl, dict):
-            event_info = everyday_ctrl.get("eventInfo", {})
-            if isinstance(event_info, dict):
-                count_str = str(DAILY_QUEST_FLOWER_TYPE)
-                return int(event_info.get(count_str, 0) or 0)
-        return 0
+        _, progress = self.get_daily_quest_state(DAILY_QUEST_FLOWER_TYPE)
+        return progress
 
     async def _get_flower_inventory(self) -> Dict[int, int]:
         """
         فحص كميات كافة حزم الزهور (فردية 802901، باقة 10: 803001، باقة 100: 803101)
-        في الحقيبة من الذاكرة الحية (0-Network)، مع استعلام احتياطي إذا لم تكن الحقيبة مهيأة.
+        في الحقيبة من الذاكرة الحية فقط (0-Network Read-Only — بدون أي استعلام احتياطي أو تعديل يدوي).
         يعيد قاموساً {item_id: count}.
         """
         inventory: Dict[int, int] = {
@@ -142,7 +174,7 @@ class FlowerTask(BaseTask):
                     if isinstance(entry, dict):
                         inventory[item_id] = max(
                             inventory[item_id],
-                            int(entry.get("count", entry.get("num", 0)) or 0)
+                            int(entry.get("count", entry.get("num", 0)) or 0),
                         )
                     elif isinstance(entry, (int, float)):
                         inventory[item_id] = max(inventory[item_id], int(entry))
@@ -156,7 +188,7 @@ class FlowerTask(BaseTask):
                         if iid in inventory:
                             inventory[iid] = max(
                                 inventory[iid],
-                                int(v.get("count", v.get("num", 0)) or 0)
+                                int(v.get("count", v.get("num", 0)) or 0),
                             )
             elif isinstance(raw_items, list):
                 for v in raw_items:
@@ -165,102 +197,142 @@ class FlowerTask(BaseTask):
                         if iid in inventory:
                             inventory[iid] = max(
                                 inventory[iid],
-                                int(v.get("count", v.get("num", 0)) or 0)
+                                int(v.get("count", v.get("num", 0)) or 0),
                             )
 
         if isinstance(backpack_ctrl, dict):
             _extract_from_dict(backpack_ctrl)
 
-        # استعلام احتياطي للبوابة في حال كانت الحقيبة فارغة في الذاكرة الحية
-        if sum(inventory.values()) == 0 and not backpack_ctrl:
-            try:
-                r_bag = await self.safe_query("1004", "1", {}, min_delay=0.2, max_delay=0.4)
-                if r_bag and isinstance(r_bag, dict):
-                    data = r_bag.get("data", {})
-                    if isinstance(data, dict):
-                        _extract_from_dict(data)
-                        if getattr(self.conn, "init_data", None) is not None:
-                            self.conn.init_data["backpackCtrl"] = data.get("itemList", data)
-            except Exception:
-                pass
-
         return inventory
 
     async def _resolve_targets(self, my_uid: str) -> Tuple[List[Dict[str, str]], str]:
         """
-        تحديد قائمة اللوردات المؤهلين للإهداء بالاعتماد المباشر على لوحة ترتيب المملكة (CMD 1029):
-        المستوى 1: لوحة "ترتيب الزهور" في المملكة (Kingdom Flower Rankings) عبر CMD 1029 / 2 (type=10).
-        المستوى 2 (احتياطي): لوحة نشاط الزهور العام (Flower Activity Rankings) عبر CMD 2030 / 10.
-        المستوى 3 (احتياطي): قلاع المستخدم الأخرى داخل نفس المملكة.
+        تحديد قائمة اللوردات المؤهلين للإهداء داخل نفس المملكة حصراً (0-Network أولاً):
+        المستوى 1 (0-Network RAM): أعضاء التحالف في الذاكرة الحية (allianceCtrl.allianceInfo.memberlist).
+        المستوى 2 (0-Network SQLite Summary): قلاع البوت الأخرى في نفس المملكة عبر castle_info.
+        المستوى 3 (احتياطي نادر للقلع المنفردة فقط): ترتيب قوة الأمراء في المملكة عبر CMD 1029/2 (type=3).
         """
         targets: List[Dict[str, str]] = []
+        seen_uids = {str(my_uid or "").strip(), "", "0"}
+        my_kid = self.kingdom_id
 
-        # المستوى 1: لوحة ترتيب الزهور في المملكة (Flower Rankings - CMD 1029 / 2 / type 10)
-        self.log("🌸 جلب مرشحين من لوحة 'ترتيب الزهور' داخل المملكة (CMD 1029)...")
+        # المستوى 1 (0-Network RAM): أعضاء التحالف في نفس المملكة من الذاكرة الحية
+        alliance_raw = self.get_alliance_member_uids(
+            exclude_self=True,
+            require_same_kingdom=True,
+        )
+        alliance_targets: List[Dict[str, str]] = []
+        for m in alliance_raw:
+            uid = str(m.get("uid") or "").strip()
+            if uid in seen_uids:
+                continue
+            seen_uids.add(uid)
+            alliance_targets.append(
+                {
+                    "uid": uid,
+                    "name": str(m.get("name") or f"عضو تحالف #{uid}").strip(),
+                    "source": "أعضاء التحالف (الذاكرة الحية)",
+                }
+            )
+        if alliance_targets:
+            random.shuffle(alliance_targets)
+            targets.extend(alliance_targets)
+            self.log(
+                f"✓ تم استخراج {len(alliance_targets)} لورداً من أعضاء التحالف في الذاكرة الحية (0-Network)."
+            )
+
+        # المستوى 2 (0-Network SQLite Summary): قلاع البوت الأخرى في نفس المملكة (عند فراغ التحالف أو قلة أعضائه)
+        if len(targets) < MIN_ZERO_NET_CANDIDATES and my_kid > 0:
+            try:
+                import core.database as db
+
+                all_castles = db.get_all_castles_summary()
+                db_targets: List[Dict[str, str]] = []
+                for c in all_castles:
+                    if not isinstance(c, dict):
+                        continue
+                    c_info = c.get("castle_info")
+                    if not isinstance(c_info, dict):
+                        continue
+                    c_uid = str(c_info.get("uid") or "").strip()
+                    c_kid = self._safe_int(c_info.get("server_id"), 0)
+                    if c_uid not in seen_uids and c_kid == my_kid:
+                        seen_uids.add(c_uid)
+                        c_name = str(
+                            c_info.get("lord_name")
+                            or c_info.get("castle_name")
+                            or c.get("castle_name")
+                            or "قلعة بوت رديفة"
+                        ).strip()
+                        db_targets.append(
+                            {
+                                "uid": c_uid,
+                                "name": c_name,
+                                "source": "قلاع البوت (نفس المملكة)",
+                            }
+                        )
+
+                if db_targets:
+                    random.shuffle(db_targets)
+                    targets.extend(db_targets)
+                    self.log(
+                        f"✓ تم العثور على {len(db_targets)} قلعة رديفة في نفس المملكة #{my_kid} (0-Network)."
+                    )
+            except Exception as e:
+                self.log(f"⚠️ تعذر قراءة قلاع البوت الأخرى من قاعدة البيانات: {e}")
+
+        if targets:
+            return targets, targets[0]["source"]
+
+        # المستوى 3 (احتياطي نادر للقلع المنفردة تماماً): لوحة ترتيب قوة الأمراء داخل المملكة (CMD 1029/2 type=3)
+        self.log(
+            "🌸 لم تتوفر أهداف في التحالف أو قاعدة البيانات؛ جلب مرشحين من ترتيب قوة المملكة (CMD 1029/2 type=3)..."
+        )
         try:
-            r_rank = await self.safe_query("1029", "2", {"type": 10}, min_delay=0.3, max_delay=0.6)
+            r_rank = await self.safe_query(
+                "1029",
+                "2",
+                {"type": RANK_TYPE_LORD_POWER},
+                min_delay=0.3,
+                max_delay=0.6,
+            )
             if r_rank and isinstance(r_rank, dict):
                 r_data = r_rank.get("data", {})
-                raw_list = r_data.get("data", []) if isinstance(r_data, dict) else (
-                    r_data if isinstance(r_data, list) else []
+                raw_list = (
+                    r_data.get("data", [])
+                    if isinstance(r_data, dict)
+                    else (r_data if isinstance(r_data, list) else [])
                 )
                 if isinstance(raw_list, list):
+                    rank_targets: List[Dict[str, str]] = []
                     for item in raw_list:
                         if not isinstance(item, dict):
                             continue
-                        uid = str(item.get("uid", "")).strip()
-                        name = str(item.get("nickName") or item.get("name") or "أمير في ترتيب الزهور").strip()
-                        if uid and uid != my_uid and uid != "0":
-                            targets.append({"uid": uid, "name": name})
-
-            if targets:
-                self.log(f"✓ تم استخراج {len(targets)} لورداً من لوحة 'ترتيب الزهور'.")
-                return targets, "ترتيب الزهور (مملكة)"
-        except Exception as e:
-            self.log(f"⚠️ تعذر جلب ترتيب الزهور (1029): {e}")
-
-        # المستوى 3: نشاط الزهور (CMD 2030 / 10)
-        try:
-            r_act = await self.safe_query("2030", "10", {"rankType": 1}, min_delay=0.3, max_delay=0.6)
-            if r_act and isinstance(r_act, dict):
-                rankdata = r_act.get("rankdata", [])
-                if isinstance(rankdata, list):
-                    my_kid = self.kingdom_id
-                    for item in rankdata:
-                        if not isinstance(item, dict):
+                        uid = str(item.get("uid") or "").strip()
+                        item_kid = self._safe_int(item.get("kid"), 0)
+                        if item_kid > 0 and my_kid > 0 and item_kid != my_kid:
                             continue
-                        uid = str(item.get("uid", "")).strip()
-                        name = str(item.get("nickName") or item.get("name") or "أمير").strip()
-                        kid = int(item.get("kid", 0) or 0)
-                        if uid and uid != my_uid and uid != "0":
-                            if not my_kid or kid == my_kid or kid == 0:
-                                targets.append({"uid": uid, "name": name})
-                            elif not targets:
-                                targets.append({"uid": uid, "name": name})
+                        if uid not in seen_uids:
+                            seen_uids.add(uid)
+                            name = str(
+                                item.get("nickName") or item.get("name") or "أمير في ترتيب القوة"
+                            ).strip()
+                            rank_targets.append(
+                                {
+                                    "uid": uid,
+                                    "name": name,
+                                    "source": "ترتيب القوة (مملكة)",
+                                }
+                            )
+                    if rank_targets:
+                        random.shuffle(rank_targets)
+                        targets.extend(rank_targets)
 
             if targets:
-                self.log(f"✓ تم استخراج {len(targets)} لورداً من نشاط الزهور (2030).")
-                return targets, "نشاط الزهور العام"
+                self.log(f"✓ تم استخراج {len(targets)} لورداً من لوحة 'ترتيب القوة' داخل المملكة.")
+                return targets, "ترتيب القوة (مملكة)"
         except Exception as e:
-            self.log(f"⚠️ تعذر جلب نشاط الزهور (2030): {e}")
-
-        # المستوى 4: قلاع المستخدم الأخرى في نفس المملكة
-        try:
-            import core.database as db
-            all_castles = db.get_all_castles()
-            my_kid = self.kingdom_id
-            for c in all_castles:
-                c_uid = str(c.get("uid") or "").strip()
-                c_kid = int(c.get("server_id") or 0)
-                if c_uid and c_uid != my_uid and (not my_kid or c_kid == my_kid):
-                    c_name = c.get("lord_name") or c.get("castle_name") or "قلعة مستخدم رديفة"
-                    targets.append({"uid": c_uid, "name": c_name})
-
-            if targets:
-                self.log(f"✓ تم العثور على {len(targets)} قلاع أخرى لنفس المستخدم في المملكة.")
-                return targets, "قلاع المستخدم الرديفة"
-        except Exception as e:
-            self.log(f"⚠️ تعذر جلب قلاع المستخدم الأخرى: {e}")
+            self.log(f"⚠️ تعذر جلب ترتيب قوة المملكة (1029/2 type=3): {e}")
 
         return targets, "غير محدد"
 
@@ -275,20 +347,19 @@ class FlowerTask(BaseTask):
         """
         self.log("🌸 بدء فحص مهمة إهداء الزهور (النشاط اليومي)...")
 
-        # 1. فحص رصيد كافة حزم الزهور المتوفرة بالحقيبة
-        inventory = await self._get_flower_inventory()
-        allow_gold = bool(self.config.get("allow_gold", False))
-        current_gold = self.gold
+        # 0. بوابة العميل الرسمي (0-Network): التحقق من وجود القلعة في مملكتها الأصلية (flowerSysInfo.same)
+        in_home_kingdom, home_reason = self._check_flower_home_kingdom()
+        if not in_home_kingdom:
+            self.log(f"⏭️ تخطي إهداء الزهور: {home_reason}")
+            return TaskResult.skip(home_reason)
 
-        self.log(
-            f"🎒 مخزون الحقيبة: "
-            f"{inventory[FLOWER_ITEM_SINGLE]} زهرة فردية (802901) | "
-            f"{inventory[FLOWER_ITEM_BUNDLE_10]} باقة 10 زهور (803001) | "
-            f"{inventory[FLOWER_ITEM_BUNDLE_100]} باقة 100 زهرة (803101)."
-        )
+        # 1. فحص تقدم مهمة إهداء 10 زهور في النشاط اليومي من الذاكرة الحية (0-Network)
+        daily_loaded, current_daily_flowers = self.get_daily_quest_state(DAILY_QUEST_FLOWER_TYPE)
+        if not daily_loaded:
+            msg = "متحكم النشاط اليومي (everydayTaskCtrl) غير محمّل في الذاكرة الحية بعد."
+            self.log(f"⏭️ {msg}")
+            return TaskResult.skip(msg)
 
-        # 2. فحص تقدم مهمة إهداء 10 زهور في النشاط اليومي
-        current_daily_flowers = await self._get_daily_quest_flower_count()
         if current_daily_flowers >= MAX_DAILY_FLOWERS:
             self.log(f"✅ مهمة إهداء الزهور في النشاط اليومي مكتملة بالفعل لليوم ({current_daily_flowers}/{MAX_DAILY_FLOWERS}).")
             return TaskResult.ok(
@@ -299,6 +370,23 @@ class FlowerTask(BaseTask):
         self.log(
             f"📊 تقدم النشاط اليومي: تم إهداء {current_daily_flowers}/{MAX_DAILY_FLOWERS} زهرة اليوم "
             f"(المتبقي لإتمام المهمة: {needed_flowers} زهرة)."
+        )
+
+        # 2. التحقق من تحميل الحقيبة وفحص رصيد كافة حزم الزهور (0-Network Read-Only)
+        if not self._is_backpack_loaded():
+            msg = "متحكم الحقيبة (backpackCtrl) غير محمّل في الذاكرة الحية بعد."
+            self.log(f"⏭️ {msg}")
+            return TaskResult.skip(msg)
+
+        inventory = await self._get_flower_inventory()
+        allow_gold = bool(self.config.get("allow_gold", False))
+        current_gold = self.gold
+
+        self.log(
+            f"🎒 مخزون الحقيبة: "
+            f"{inventory[FLOWER_ITEM_SINGLE]} زهرة فردية (802901) | "
+            f"{inventory[FLOWER_ITEM_BUNDLE_10]} باقة 10 زهور (803001) | "
+            f"{inventory[FLOWER_ITEM_BUNDLE_100]} باقة 100 زهرة (803101)."
         )
 
         # 3. التأكد من كفاية الرصيد عبر أي حزمة أو بالذهب
@@ -312,15 +400,13 @@ class FlowerTask(BaseTask):
                 "نفدت كافة حزم الزهور من الحقيبة (فردية، 10، 100)، وخيار الشراء بالذهب معطل."
             )
 
-        # 4. تحديد هوية القلعة واللوردات المستهدفين للإهداء
-        lord_info = self.get_ctrl("lordInfoCtrl") or {}
-        lord_base = lord_info.get("base", {}) if isinstance(lord_info, dict) else {}
-        my_uid = str(lord_base.get("uid") or getattr(getattr(self.conn, "creds", None), "uid", "")).strip()
+        # 4. تحديد هوية القلعة واللوردات المستهدفين للإهداء داخل نفس المملكة
+        my_uid = self.uid
 
         targets, target_source = await self._resolve_targets(my_uid)
         if not targets:
             return TaskResult.skip(
-                "لم يتم العثور على أي لورد مؤهل للإهداء (التحالف / ترتيب الزهور)."
+                "لم يتم العثور على أي لورد مؤهل للإهداء داخل نفس المملكة."
             )
 
         # 5. دورة الإهداء الدفعي الذكي (Batch Gifting Optimization)
@@ -329,15 +415,17 @@ class FlowerTask(BaseTask):
         consecutive_errors = 0
         batches_sent = 0
         last_daily_progress = current_daily_flowers
+        used_source = target_source
 
         while needed_flowers > 0:
             if not targets:
                 self.log("⚠️ استنفدت قائمة اللوردات المتاحين للإهداء.")
                 break
 
-            target = random.choice(targets)
+            target = targets[0]
             target_uid = target["uid"]
             target_name = target["name"]
+            current_target_source = target.get("source") or target_source
 
             # تحديد وسيلة وحزمة الإهداء المناسبة وفق التدرج الهرمي المعتمد
             chosen_item_id: Optional[int] = None
@@ -418,24 +506,17 @@ class FlowerTask(BaseTask):
                         free_sent_total += total_flowers_in_batch
                         inventory[chosen_item_id] = max(0, inventory[chosen_item_id] - send_qty)
 
+                    used_source = current_target_source
                     self.log(
                         f"💐 [دفعة إهداء #{batches_sent}] تم بنجاح إهداء {send_qty} من '{pkg_name}' "
-                        f"({total_flowers_in_batch} زهرة) إلى '{target_name}' [{target_source}] ({action_desc})."
+                        f"({total_flowers_in_batch} زهرة) إلى '{target_name}' [{current_target_source}] ({action_desc})."
                     )
 
                     updated_daily = min(MAX_DAILY_FLOWERS, current_daily_flowers + free_sent_total + gold_sent_total)
                     last_daily_progress = updated_daily
 
-                    # مطابقة عداد النشاط اليومي دون مضاعفة بعد NOTIFY_EVERYDAY_TASK (55)
-                    everyday_ctrl = self.get_ctrl("everydayTaskCtrl")
-                    if isinstance(everyday_ctrl, dict):
-                        ev = everyday_ctrl.setdefault("eventInfo", {})
-                        if isinstance(ev, dict):
-                            ev[str(DAILY_QUEST_FLOWER_TYPE)] = min(
-                                MAX_DAILY_FLOWERS,
-                                max(int(ev.get(str(DAILY_QUEST_FLOWER_TYPE), 0) or 0), updated_daily),
-                            )
-
+                    # ملاحظة دستورية: يتم تحديث everydayTaskCtrl.eventInfo و backpackCtrl حصراً عبر
+                    # إشعارات السيرفر الرسمية NOTIFY_EVERYDAY_TASK (55) و NOTIFY_BACKPACK (1) دون تعديل يدوي.
                     self.log(f"📊 إنجاز النشاط اليومي بعد الدفعة: {updated_daily}/{MAX_DAILY_FLOWERS}.")
 
                     if updated_daily >= MAX_DAILY_FLOWERS:
@@ -478,7 +559,7 @@ class FlowerTask(BaseTask):
                 f"في {batches_sent} دفعة فقط [مجاني: {free_sent_total}، بالذهب: {gold_sent_total}]."
             )
             return TaskResult.ok(
-                f"تم إهداء الزهور بنجاح ({target_source}) - التقدم اليومي: {final_progress}/{MAX_DAILY_FLOWERS} في {batches_sent} دفعة."
+                f"تم إهداء الزهور بنجاح ({used_source}) - التقدم اليومي: {final_progress}/{MAX_DAILY_FLOWERS} في {batches_sent} دفعة."
             )
         else:
             return TaskResult.skip(

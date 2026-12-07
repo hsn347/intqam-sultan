@@ -38,6 +38,7 @@ DEFAULT_SCI_ID = 33015           # المعرف الاحتياطي عند تعذ
 DONATE_DELAY_RANGE = (1.5, 2.8)  # فاصل بشري عشوائي بين التبرعات لمحاكاة النقر الطبيعي
 MAX_CD_LIMIT = 14400             # سقف شريط الانتظار الأقصى (4 ساعات = 14,400 ثانية)
 STEP_CD = 720                    # وقت الانتظار المضاف لكل تبرع فردي (12 دقيقة = 720 ثانية)
+SCIENCE_DONATE_JOIN_WAIT_SECONDS = 14400  # مدة الانتظار بعد الانضمام ALLIANCE_DONATE_NEE_JOIN_ALLIANCE_TIME (constValue.lua:48)
 
 # ثوابت تبرع ازدهار/شعبية التحالف (Alliance Prosperity / Popularity)
 # موثقة حرفياً من alliance_prosperous.lua + constant.lua + allianceScience.lua
@@ -207,6 +208,26 @@ class AllianceTask(BaseTask):
                         and int(item.get('star', 0) or 0) < max_star
                     )
         return False
+
+    def _get_science_join_wait_remaining(self, now_ts: Optional[int] = None) -> int:
+        """
+        حساب الثواني المتبقية قبل استيفاء شرط الانضمام (4 ساعات) لتبرع علوم التحالف (0-Network Read-Only).
+        مطابق لدالتي AllianceScienceInfoView:donateBtnCallBack (allianceScienceInfoView.lua:288-294)
+        و AllianceScienceInfoPanel:donateBtnCallBack (AllianceScienceInfoPanel.lua:176-182)
+        وثابت ALLIANCE_DONATE_NEE_JOIN_ALLIANCE_TIME = 14400 (constValue.lua:48)،
+        مع نهج صارم Fail-Closed وهامش أمان 1 ثانية ضد انحراف التوقيت.
+        """
+        minfo = self._get_alliance_member_info()
+        if not minfo:
+            return SCIENCE_DONATE_JOIN_WAIT_SECONDS
+        join_time = self._safe_int(minfo.get("joinTime"), 0)
+        if join_time <= 0:
+            return SCIENCE_DONATE_JOIN_WAIT_SECONDS
+        cur_ts = now_ts if now_ts is not None else self.get_server_time()
+        elapsed = cur_ts - join_time
+        if elapsed <= SCIENCE_DONATE_JOIN_WAIT_SECONDS:
+            return max(1, (SCIENCE_DONATE_JOIN_WAIT_SECONDS - elapsed) + 1)
+        return 0
 
     def _find_recommended_science(self) -> Optional[int]:
         """
@@ -1023,8 +1044,16 @@ class AllianceTask(BaseTask):
 
         alliance_ctrl = self.init_data.get('allianceCtrl', {})
         minfo = alliance_ctrl.get('memberinfo', {}).get('minfo', {}) if isinstance(alliance_ctrl, dict) else {}
+        science_join_wait = self._get_science_join_wait_remaining()
 
-        if minfo.get('donateLock', 0) != 0:
+        if science_join_wait > 0:
+            if not minfo or self._safe_int(minfo.get('joinTime'), 0) <= 0:
+                science_skip_reason = "بيانات عضوية التحالف (joinTime) غير مكتملة في الذاكرة الحية"
+            else:
+                rem_min = (science_join_wait + 59) // 60
+                science_skip_reason = f"لم تمضِ 4 ساعات على الانضمام للتحالف (متبقي {rem_min} دقيقة)"
+            self.log(f"ℹ️ {science_skip_reason} — تم التخطي بأمان (0-Network).")
+        elif minfo.get('donateLock', 0) != 0:
             science_skip_reason = "التبرع لعلوم التحالف مقفل حالياً"
             self.log(f"ℹ️ {science_skip_reason} (donateLock != 0).")
         else:
@@ -1107,6 +1136,8 @@ class AllianceTask(BaseTask):
                                     self.log(f"⏳ وصل شريط الانتظار إلى الحد الأقصى (كود 7034).")
                                 elif err_code == '7036':
                                     self.log(f"ℹ️ اكتملت نجوم التقنية #{target_sciid} وبانتظار ترقية البحث من القائد (R4/R5) — خروج فوري من التبرع بأمان.")
+                                elif err_code == '7031':
+                                    self.log("ℹ️ لم تكتمل مدة الـ 4 ساعات بعد الانضمام للتحالف (كود 7031) — خروج آمن من التبرع.")
                                 elif total_donated_free == 0:
                                     self.log(f"ℹ️ تعذر التبرع حالياً (كود السيرفر: {err_code}).")
                                 else:

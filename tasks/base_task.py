@@ -1930,6 +1930,80 @@ class BaseTask(ABC):
             return True, 0
         return True, max(0, self._safe_int(event_info.get(str(task_type)), 0))
 
+    def get_alliance_member_uids(
+        self,
+        exclude_self: bool = True,
+        require_same_kingdom: bool = True,
+    ) -> List[Dict[str, str]]:
+        """
+        استخراج قائمة معرفات أعضاء التحالف الحالي مباشرة من الذاكرة الحية
+        (allianceCtrl.allianceInfo.memberlist و property.leader) بزمن 0ms وبدون أي استعلام شبكي.
+
+        مطابق لهيكل الذاكرة الحية للعميل الأصلي:
+          - allianceCtrl.allianceInfo.memberlist: [uid1, uid2, ...]
+          - allianceCtrl.allianceInfo.property: {leader, leaderName, sourceKid, aid}
+        """
+        alliance_ctrl = self.get_ctrl("allianceCtrl")
+        if not isinstance(alliance_ctrl, dict):
+            return []
+
+        alliance_info = alliance_ctrl.get("allianceInfo")
+        if not isinstance(alliance_info, dict):
+            return []
+
+        prop = alliance_info.get("property")
+        prop_dict = prop if isinstance(prop, dict) else {}
+
+        my_kid = self.kingdom_id
+        source_kid = self._safe_int(prop_dict.get("sourceKid"), 0)
+        if require_same_kingdom and my_kid > 0 and source_kid > 0 and source_kid != my_kid:
+            return []
+
+        my_uid = self.uid if exclude_self else ""
+        leader_uid = str(prop_dict.get("leader") or "").strip()
+        leader_name = str(
+            prop_dict.get("leaderName") or alliance_ctrl.get("leaderName") or ""
+        ).strip()
+
+        raw_entries: List[Any] = []
+        memberlist = alliance_info.get("memberlist")
+        if isinstance(memberlist, list):
+            raw_entries.extend(memberlist)
+        elif isinstance(memberlist, dict):
+            raw_entries.extend(memberlist.values())
+
+        if leader_uid and leader_uid != "0":
+            raw_entries.append(leader_uid)
+
+        members: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+        for entry in raw_entries:
+            uid = ""
+            name = ""
+            if isinstance(entry, dict):
+                uid = str(entry.get("uid") or entry.get("userId") or "").strip()
+                name = str(entry.get("nickName") or entry.get("name") or "").strip()
+            elif entry is not None:
+                uid = str(entry).strip()
+
+            if not uid or uid == "0":
+                continue
+            if exclude_self and my_uid and uid == my_uid:
+                continue
+            if uid in seen:
+                continue
+            seen.add(uid)
+
+            if not name:
+                if leader_uid and uid == leader_uid and leader_name:
+                    name = leader_name
+                else:
+                    name = f"عضو تحالف #{uid}"
+
+            members.append({"uid": uid, "name": name})
+
+        return members
+
     @property
     def is_shielded(self) -> bool:
         """

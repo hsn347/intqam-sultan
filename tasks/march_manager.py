@@ -184,6 +184,17 @@ WORLD_RESOURCE_MAX_CAPACITY: Dict[int, Dict[int, int]] = {
     6: {1: 200, 2: 390, 3: 780, 4: 1350, 5: 2080, 6: 3120, 7: 4160, 8: 5520, 9: 6970, 10: 8640},
 }
 
+# السقف الرسمي لمستوى البحث في خريطة المملكة العادية عبر CMD 2083/2
+# (worldMapMonsterSearch.lua:183,253,323,393,469,539 و resourcelevel.lua:1-43)
+WORLD_RESOURCE_MAX_SEARCH_LEVEL: Dict[int, int] = {
+    1: 7,  # gold (منجم الذهب — أقصى مستوى رسمي 7)
+    2: 8,  # food (مزرعة — أقصى مستوى رسمي 8)
+    3: 8,  # wood (منشرة — أقصى مستوى رسمي 8)
+    4: 8,  # iron (منجم حديد — أقصى مستوى رسمي 8)
+    5: 8,  # silver / mithril (منجم فضة — أقصى مستوى رسمي 8)
+    6: 8,  # crystal (منجم كريستال — أقصى مستوى رسمي 8)
+}
+
 
 # ── أوزان الموارد الرسمية للجمع (WorldDispatchArmyViewPanel.lua:1074-1081) ──
 RESOURCE_UNIT_WEIGHT: Dict[str, int] = {
@@ -1206,7 +1217,8 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
             }
 
         res_code, res_key = res_aliases[raw_key]
-        start_level = max(1, min(10, self._safe_int(level, 6)))
+        max_allowed_lv = WORLD_RESOURCE_MAX_SEARCH_LEVEL.get(res_code, 8)
+        start_level = max(1, min(max_allowed_lv, self._safe_int(level, min(6, max_allowed_lv))))
         min_lv = max(1, min(start_level, self._safe_int(min_level, 2)))
         max_dist = max(1.0, float(max_distance))
         max_tries = max(1, self._safe_int(max_attempts_per_level, 3))
@@ -1258,6 +1270,8 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
 
                 resp = await self.safe_query("2083", "2", payload, min_delay=0.3, max_delay=0.7)
                 if not isinstance(resp, dict) or not self._is_resp_ok(resp):
+                    err_val = resp.get("err") if isinstance(resp, dict) else "NO_RESPONSE"
+                    self.log(f"⚠️ [بحث الموارد] تعذر البحث عن {res_key} مستوى {lv} (2083/2 err={err_val}).")
                     await _human_sleep()
                     break
 
