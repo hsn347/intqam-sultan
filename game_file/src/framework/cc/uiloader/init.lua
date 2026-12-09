@@ -1,1 +1,0 @@
-return requireLocal(".uiloader").new()
