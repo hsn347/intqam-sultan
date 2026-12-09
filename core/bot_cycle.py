@@ -306,6 +306,8 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
                 "enabled": False,
                 "monster_type": "normal",
                 "monster_level": 0,
+                "max_soldier_level_enabled": False,
+                "max_soldier_level": 10,
                 "auto_downgrade": True,
                 "min_energy": 10,
             },

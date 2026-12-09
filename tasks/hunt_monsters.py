@@ -570,6 +570,9 @@ class HuntMonstersTask(MarchManagerTask):
         min_energy = self._safe_int(self.config.get("min_energy", MIN_LORD_ENERGY), MIN_LORD_ENERGY)
         wait_interval = float(self.config.get("wait_interval_sec", DEFAULT_WAIT_INTERVAL_SEC))
         dry_run = bool(self.config.get("dry_run", False))
+        max_soldier_level_enabled = bool(self.config.get("max_soldier_level_enabled", False))
+        raw_max_slv = self._safe_int(self.config.get("max_soldier_level", 10), 10)
+        max_soldier_level = max(1, min(14, raw_max_slv)) if max_soldier_level_enabled else None
 
         max_dur = max(0.0, float(self.config.get("max_duration_sec", self.max_duration_seconds)))
         if max_dur <= 2.0:
@@ -614,9 +617,10 @@ class HuntMonstersTask(MarchManagerTask):
             if max_win_ratio is not None
             else f"≥ {min_win_ratio:.2f}×"
         )
+        cap_label = f" | سقف الوحدات: ≤ T{max_soldier_level}" if max_soldier_level is not None else ""
         self.log(
             f"⚔️ [صيد الوحوش] الوضع: {mode_label} | النوع: {type_label} | المستوى: {req_level} | "
-            f"نطاق القوة: {ratio_label} | طاقة اللورد: {energy_now if energy_now is not None else 'غير معروفة'} | "
+            f"نطاق القوة: {ratio_label}{cap_label} | طاقة اللورد: {energy_now if energy_now is not None else 'غير معروفة'} | "
             f"الفيالق الشاغرة: {self.get_available_marches_count()}"
         )
 
@@ -695,6 +699,7 @@ class HuntMonstersTask(MarchManagerTask):
                 min_win_ratio=min_win_ratio,
                 max_win_ratio=max_win_ratio,
                 combat_buff_factor=combat_buff_factor,
+                max_soldier_level=max_soldier_level,
             )
 
             if not formation.get("ok") or not formation.get("can_kill"):
@@ -776,6 +781,7 @@ class HuntMonstersTask(MarchManagerTask):
                     min_win_ratio=min_win_ratio,
                     max_win_ratio=max_win_ratio,
                     combat_buff_factor=combat_buff_factor,
+                    max_soldier_level=max_soldier_level,
                 )
                 if not formation.get("ok") or not formation.get("can_kill"):
                     await self._safe_release_target(target, found_target_key)
@@ -803,8 +809,13 @@ class HuntMonstersTask(MarchManagerTask):
 
             # 7) تأخير بشري خفيف ثم الإرسال الرسمي عبر CMD 1007/2
             await asyncio.sleep(random.uniform(0.35, 0.85))
+            branch_totals: Dict[str, int] = {}
+            for _aid, _cnt in (formation.get("army") or {}).items():
+                _bname = {4: "مشاة", 5: "فرسان", 6: "رماة", 7: "عربات", 9: "نخبة"}.get((int(_aid) % 1000) // 100, "جندي")
+                branch_totals[_bname] = branch_totals.get(_bname, 0) + int(_cnt)
+            branch_summary = " + ".join(f"{k}: {v:,}" for k, v in branch_totals.items())
             self.log(
-                f"🚀 [صيد الوحوش] إرسال {formation['total_soldiers']:,} جندي "
+                f"🚀 [صيد الوحوش] إرسال {formation['total_soldiers']:,} جندي [{branch_summary}] "
                 f"(أبطال: {formation['hero_ids']}) نحو {found_type_label} مستوى {found_lv} في ({tx}, {ty}) | "
                 f"نسبة القوة: {formation['win_ratio']:.2f}×"
             )

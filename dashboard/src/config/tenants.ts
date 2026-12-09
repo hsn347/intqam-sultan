@@ -32,6 +32,16 @@ export interface TenantConfig {
   adminEmail: string
   /** اللغة الافتراضية للزوار عند الدخول عبر هذا الدومين لأول مرة ('ar' | 'en' | 'tr') */
   defaultLanguage?: 'ar' | 'en' | 'tr'
+  /** رقم الواتساب الخاص بالتواصل والدعم وتفعيل القلاع (مع رمز الدولة) */
+  whatsappNumber?: string
+}
+
+/** بناء رابط محادثة واتساب رسمي (wa.me) مع نص اختياري */
+export function buildWhatsAppUrl(phoneNumber?: string, message?: string): string {
+  const digits = String(phoneNumber || '').replace(/[^0-9]/g, '')
+  if (!digits) return ''
+  const base = `https://wa.me/${digits}`
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base
 }
 
 // ─── 1. الدومين الرئيسي الافتراضي (IBRA BOT - المشرف الأعلى) ───────────────────
@@ -50,6 +60,7 @@ export const DEFAULT_TENANT: TenantConfig = {
   appleTouchIconUrl: '/apple-touch-icon.png',
   primaryColor: '#10b981', // اللون الزمردي الأخضر الأصلي
   adminEmail: 'ibraboths@gmail.com',
+  whatsappNumber: '+967 775 949 389',
 }
 
 // ─── 2. قائمة التجار والموزعين (أضف أي تاجر أو دومين جديد هنا) ──────────────────

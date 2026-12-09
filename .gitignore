@@ -49,3 +49,7 @@ sctipt_test/
 script_test/
 tools/
 
+
+# Local archives and game source
+*.zip
+game_file/

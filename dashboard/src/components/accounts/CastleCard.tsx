@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import {
   ChevronDown, ChevronUp, Play, Square, Trash2, Edit2, Clock,
   Zap, Globe, MapPin, Crown, Activity, Lock, ShieldAlert, AlertTriangle, KeyRound,
-  Loader2, Shield, Ban
+  Loader2, Shield, Ban, MessageCircle
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import toast from 'react-hot-toast'
@@ -14,6 +14,8 @@ import { CastleAvatar, getCastleSkinSrc, type CastleVisualStatus } from '../comm
 import { Castle, BotState } from '../../types'
 import { useBotControl, useRealBotStatus } from '../../hooks/useCastles'
 import { useAuth } from '../../hooks/useAuth'
+import { useTenant } from '../../context/TenantContext'
+import { buildWhatsAppUrl } from '../../config/tenants'
 import { localizeApiError, localizeCastleSealReason } from '../../lib/localize'
 
 export interface CastleCardProps {
@@ -71,6 +73,7 @@ function CastleCardInner({
   const [showStopModal, setShowStopModal] = useState(false)
   const botControl = useBotControl(userId)
   const { user } = useAuth()
+  const { whatsappNumber } = useTenant()
 
   const isSuperAdmin = user?.role === 'admin' || user?.email?.trim().toLowerCase() === 'ibraboths@gmail.com'
   const isBanned = !isSuperAdmin && Boolean(user?.is_banned)
@@ -207,6 +210,22 @@ function CastleCardInner({
   const isWaitingCycle = !isDeploying && !isStoppingActive && !isJustStoppedRef.current && !isError && !isSealed && (connState === 'waiting' || liveState === 'waiting') && !isDisconnected && !isReconnecting
   const isRunningNow   = !isDeploying && !isStoppingActive && !isJustStoppedRef.current && !isError && !isSealed && (connState === 'connected' || liveState === 'running') && !isDisconnected && !isReconnecting && !isWaitingCycle && connState !== 'idle'
   const isBotActive    = !isError && !isSealed && !isStoppingActive && !isStartingActive && !isJustStoppedRef.current && (isRunningNow || isWaitingCycle || isActuallyRunning || (!isDeploying && liveState === 'running' && connState !== 'idle'))
+
+  const isCardPendingApproval = Boolean(
+    !isDeploying &&
+    !isBanned &&
+    !isExpired &&
+    (isPendingApproval || (!isSealed && !isError && (isPending || liveState === 'pending')))
+  )
+
+  const pendingWhatsappHref = useMemo(() => {
+    if (!isCardPendingApproval || !whatsappNumber) return ''
+    const prefill = t('accounts.whatsappPendingMessage', {
+      accountEmail: user?.email || castle.email || '—',
+      castleEmail: castle.email || '—',
+    })
+    return buildWhatsAppUrl(whatsappNumber, prefill)
+  }, [isCardPendingApproval, whatsappNumber, user?.email, castle.email, t])
 
   const sealReasonText = useMemo(() => {
     if (!isSealed) return ''
@@ -589,7 +608,7 @@ function CastleCardInner({
           </div>
         </div>
 
-        <div className="flex justify-between sm:justify-end items-center gap-2 sm:ms-auto pt-2 sm:pt-0 border-gray-100 dark:border-white/6 border-t sm:border-t-0 w-full sm:w-auto">
+        <div className="flex flex-wrap sm:flex-nowrap justify-between sm:justify-end items-center gap-2 sm:ms-auto pt-2 sm:pt-0 border-gray-100 dark:border-white/6 border-t sm:border-t-0 w-full sm:w-auto">
           {isDeploying ? (
             <button
               type="button"
@@ -689,6 +708,20 @@ function CastleCardInner({
                 </>
               )}
             </button>
+          )}
+
+          {pendingWhatsappHref && (
+            <a
+              href={pendingWhatsappHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={e => e.stopPropagation()}
+              title={t('accounts.whatsappContactTooltip', { phone: whatsappNumber })}
+              className="flex justify-center items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 px-2.5 sm:px-3 py-2 sm:py-1.5 border border-emerald-500/40 rounded-xl sm:rounded-lg font-bold text-white text-xs whitespace-nowrap shrink-0 cursor-pointer select-none castle-whatsapp-btn"
+            >
+              <MessageCircle size={13} className="shrink-0" />
+              <span>{t('accounts.whatsappBtn')}</span>
+            </a>
           )}
 
           <div

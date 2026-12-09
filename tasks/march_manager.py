@@ -2469,7 +2469,9 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         combat_buff_factor: float = 1.0,
         custom_fc: Optional[int] = None,
         exclude_defend_heroes: bool = False,
-        max_win_ratio: Optional[float] = DEFAULT_COMBAT_MAX_WIN_RATIO,
+        max_win_ratio: Optional[float] = 3.0,
+        prefer_cavalry: Optional[bool] = None,
+        max_soldier_level: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         تشكيل الفيلق القتالي المناسب (أبطال + جنود) لقتل هدف محدد بشكل مؤكد (0-Network).
@@ -2525,14 +2527,34 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                 "requested_level": req_level,
             }
 
-        # 3) التحقق من وجود جنود متاحين
+        # 3) التحقق من وجود جنود متاحين (مع تطبيق سقف مستوى الوحدات إن طُلب)
         soldiers_now = self.get_available_soldiers()
+        max_slv: Optional[int] = None
+        if max_soldier_level is not None:
+            try:
+                v_slv = int(max_soldier_level)
+                if 1 <= v_slv <= 14:
+                    max_slv = v_slv
+            except (TypeError, ValueError):
+                max_slv = None
+
+        if max_slv is not None and soldiers_now:
+            soldiers_now = [
+                s for s in soldiers_now
+                if int(s.get("level") or 1) <= max_slv
+            ]
+
         if not soldiers_now:
+            reason_msg = (
+                f"لا يوجد جنود متاحون بمستوى ≤ T{max_slv} في القلعة حالياً."
+                if max_slv is not None
+                else "لا يوجد جنود متاحون في القلعة حالياً."
+            )
             return {
                 "ok": False,
                 "can_kill": False,
                 "error_code": "NO_AVAILABLE_SOLDIERS",
-                "reason": "لا يوجد جنود متاحون في القلعة حالياً.",
+                "reason": reason_msg,
                 "npc_fc": npc_fc,
                 "recommended_max_level": 0,
             }
@@ -2589,6 +2611,11 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
             max_cap = int(get_march_capacity_no_heroes(live_mem, now=now_ts) or 0)
 
         # 6) ترتيب الجنود المتاحين تنازلياً حسب القوة القتالية للجندي الواحد مع تفضيل الفروع القتالية (4/5/6/9) على العربات (7)
+        use_cavalry_first = (
+            t_norm in ("monster", "normal", "normal_monster", "nebula_monster", "nebula", "cloud", "unified", "unified_monster")
+            if prefer_cavalry is None
+            else bool(prefer_cavalry)
+        )
         enriched_soldiers: List[Dict[str, Any]] = []
         for s in soldiers_now:
             sid = int(s.get("army_id") or s.get("id") or 0)
@@ -2605,10 +2632,17 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                 "count": cnt,
                 "unit_power": unit_pwr,
                 "is_combat_branch": is_combat_branch,
+                "is_cavalry": 1 if branch_code == 5 else 0,
             })
 
         enriched_soldiers.sort(
-            key=lambda x: (x["unit_power"], x["is_combat_branch"], x["level"], x["count"]),
+            key=lambda x: (
+                x["unit_power"],
+                x["is_combat_branch"],
+                x["is_cavalry"] if use_cavalry_first else 0,
+                x["level"],
+                x["count"],
+            ),
             reverse=True,
         )
 
@@ -2620,44 +2654,59 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         max_allowed_power = (npc_fc * cap_ratio) if cap_ratio is not None else None
         total_castle_raw_power = sum(x["count"] * x["unit_power"] for x in enriched_soldiers)
 
-        remaining_cap = max_cap
+        def _pack_soldiers(pool: List[Dict[str, Any]]) -> Tuple[Dict[str, int], float, int]:
+            rem_cap = max_cap
+            packed: Dict[str, int] = {}
+            p_raw = 0.0
+            p_sent = 0
+            for s in pool:
+                if rem_cap <= 0:
+                    break
+                unit_pwr = s["unit_power"]
+                max_take = min(s["count"], rem_cap)
+                if max_take <= 0:
+                    continue
+
+                if strategy == "exact_threshold":
+                    eff_so_far = p_raw * buff_mul
+                    if eff_so_far >= required_power:
+                        break
+                    needed_eff = required_power - eff_so_far
+                    needed_units = int(math.ceil(needed_eff / max(1e-6, unit_pwr * buff_mul)))
+                    take = min(max_take, max(1, needed_units))
+                elif max_allowed_power is not None:
+                    eff_so_far = p_raw * buff_mul
+                    if eff_so_far >= max_allowed_power:
+                        break
+                    room_eff = max_allowed_power - eff_so_far
+                    allowed_units = int(math.floor(room_eff / max(1e-6, unit_pwr * buff_mul)))
+                    if allowed_units <= 0:
+                        if eff_so_far >= required_power:
+                            break
+                        allowed_units = 1
+                    take = min(max_take, allowed_units)
+                else:
+                    take = max_take
+
+                packed[str(s["army_id"])] = take
+                p_raw += take * unit_pwr
+                p_sent += take
+                rem_cap -= take
+            return packed, p_raw, p_sent
+
         army_dict: Dict[str, int] = {}
         raw_power = 0.0
         total_sent = 0
 
-        for s in enriched_soldiers:
-            if remaining_cap <= 0:
-                break
-            unit_pwr = s["unit_power"]
-            max_take = min(s["count"], remaining_cap)
-            if max_take <= 0:
-                continue
+        if use_cavalry_first:
+            cav_pool = [x for x in enriched_soldiers if x["is_cavalry"]]
+            if cav_pool:
+                cav_army, cav_raw, cav_sent = _pack_soldiers(cav_pool)
+                if cav_sent > 0 and ((cav_raw * buff_mul) / float(npc_fc)) >= req_ratio:
+                    army_dict, raw_power, total_sent = cav_army, cav_raw, cav_sent
 
-            if strategy == "exact_threshold":
-                eff_so_far = raw_power * buff_mul
-                if eff_so_far >= required_power:
-                    break
-                needed_eff = required_power - eff_so_far
-                needed_units = int(math.ceil(needed_eff / max(1e-6, unit_pwr * buff_mul)))
-                take = min(max_take, max(1, needed_units))
-            elif max_allowed_power is not None:
-                eff_so_far = raw_power * buff_mul
-                if eff_so_far >= max_allowed_power:
-                    break
-                room_eff = max_allowed_power - eff_so_far
-                allowed_units = int(math.floor(room_eff / max(1e-6, unit_pwr * buff_mul)))
-                if allowed_units <= 0:
-                    if eff_so_far >= required_power:
-                        break
-                    allowed_units = 1
-                take = min(max_take, allowed_units)
-            else:
-                take = max_take
-
-            army_dict[str(s["army_id"])] = take
-            raw_power += take * unit_pwr
-            total_sent += take
-            remaining_cap -= take
+        if total_sent <= 0:
+            army_dict, raw_power, total_sent = _pack_soldiers(enriched_soldiers)
 
         effective_power = raw_power * buff_mul
         win_ratio = effective_power / float(npc_fc)

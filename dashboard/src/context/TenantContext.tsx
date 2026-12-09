@@ -12,6 +12,7 @@ interface TenantContextType {
   faviconUrl: string
   primaryColor: string
   domain: string
+  whatsappNumber: string
 }
 
 const TenantContext = createContext<TenantContextType>({
@@ -23,6 +24,7 @@ const TenantContext = createContext<TenantContextType>({
   faviconUrl: DEFAULT_TENANT.faviconUrl || '/favicon.png',
   primaryColor: DEFAULT_TENANT.primaryColor,
   domain: 'sultan.ibraabot.online',
+  whatsappNumber: DEFAULT_TENANT.whatsappNumber || '',
 })
 
 export function useTenant(): TenantContextType {
@@ -209,6 +211,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
     faviconUrl: tenant.faviconUrl || '/favicon.png',
     primaryColor: tenant.primaryColor,
     domain: hostname,
+    whatsappNumber: tenant.whatsappNumber ?? DEFAULT_TENANT.whatsappNumber ?? '',
   }
 
   return (

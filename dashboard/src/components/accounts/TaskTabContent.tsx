@@ -385,7 +385,7 @@ function TaskRow({
               )}
               {isTaskLocked && (
                 <span
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 select-none"
+                  className="inline-flex items-center gap-1 bg-amber-500/15 px-1.5 py-0.5 border border-amber-500/30 rounded-md font-bold text-[10px] text-amber-600 dark:text-amber-300 select-none"
                 >
                   <Lock size={10} />
                   <span>{t('tasks.lockedInSubscription')}</span>
@@ -1353,6 +1353,11 @@ function TaskTabContentInner({
     const nebulaEnabled = Boolean(hm.enabled && hm.monster_type === 'nebula')
     const normalLevel = normalEnabled ? Number(hm.monster_level ?? 0) : 0
     const nebulaLevel = nebulaEnabled ? Number(hm.monster_level ?? 0) : 0
+    const maxSoldierLvEnabled = Boolean(hm.max_soldier_level_enabled ?? false)
+    const maxSoldierLv = (() => {
+      const v = Number(hm.max_soldier_level ?? 10)
+      return Number.isFinite(v) && v >= 1 && v <= 14 ? Math.trunc(v) : 10
+    })()
 
     const FORMATION_SLOTS = [
       { id: 1, img: '/images/combat/slot1.png' },
@@ -1371,6 +1376,27 @@ function TaskTabContentInner({
             enabled,
             monster_type: type,
             monster_level: targetLv,
+            max_soldier_level_enabled: maxSoldierLvEnabled,
+            max_soldier_level: maxSoldierLv,
+          },
+        } as any,
+        150
+      )
+    }
+
+    const setMaxSoldierCap = (capEnabled: boolean, capLevel?: number) => {
+      const cleanLv = capLevel !== undefined
+        ? Math.min(14, Math.max(1, Math.trunc(capLevel)))
+        : maxSoldierLv
+      update(
+        'march_manager',
+        {
+          hunt_monsters: {
+            enabled: Boolean(hm.enabled ?? false),
+            monster_type: (hm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
+            monster_level: Number(hm.monster_level ?? 0) || 0,
+            max_soldier_level_enabled: capEnabled,
+            max_soldier_level: cleanLv,
           },
         } as any,
         150
@@ -1385,6 +1411,35 @@ function TaskTabContentInner({
       setMonsterOption('nebula', true, clean)
     }
 
+    const capSummarySuffix = maxSoldierLvEnabled ? ` • ≤ T${maxSoldierLv}` : ''
+
+    const renderMaxSoldierCap = () => (
+      <div className="flex flex-col gap-2 mt-1 pt-2 border-white/10 border-t">
+        <div className="flex flex-wrap justify-between items-center gap-2.5">
+          <SectionLabel text={t('tasks.maxSoldierLevel', 'الحد الأقصى لمستوى الوحدات')} noMargin />
+          <Toggle
+            value={maxSoldierLvEnabled}
+            onChange={v => setMaxSoldierCap(v, maxSoldierLv)}
+            size="sm"
+          />
+        </div>
+        {maxSoldierLvEnabled && (
+          <div className="flex flex-wrap justify-between items-center gap-2.5">
+            <span className="text-[11px] text-white/55">
+              {t('tasks.maxSoldierLevelHint', 'استبعاد الوحدات الأعلى من هذا المستوى')}
+            </span>
+            <Stepper
+              value={maxSoldierLv}
+              min={1}
+              max={14}
+              formatLabel={v => `T${v}`}
+              onChange={v => setMaxSoldierCap(true, v)}
+            />
+          </div>
+        )}
+      </div>
+    )
+
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         {/* 1) الوحوش (العادية: 1–40 أو 0 تلقائي — تشكيل تلقائي ذكي) */}
@@ -1392,7 +1447,7 @@ function TaskTabContentInner({
           id="combat_monsters"
           img="/images/combat/monster_all.png"
           label={t('tasks.invaders', 'الوحوش')}
-          summary={normalLevel === 0 ? t('common.auto', 'تلقائي') : `Lv.${normalLevel}`}
+          summary={`${normalLevel === 0 ? t('common.auto', 'تلقائي') : `Lv.${normalLevel}`}${capSummarySuffix}`}
           enabled={normalEnabled}
           onToggle={v => setMonsterOption('normal', v)}
           comingSoon={false}
@@ -1407,6 +1462,7 @@ function TaskTabContentInner({
               onChange={v => setMonsterOption('normal', true, v)}
             />
           </div>
+          {renderMaxSoldierCap()}
         </TaskRow>
 
         {/* 2) وحوش السحاب (41–50 أو 0 تلقائي) */}
@@ -1414,7 +1470,7 @@ function TaskTabContentInner({
           id="combat_nebula"
           img="/images/combat/nebula_monster.png"
           label={t('tasks.eliteRebels', 'وحوش السحاب')}
-          summary={nebulaLevel === 0 ? t('common.auto', 'تلقائي') : `Lv.${nebulaLevel}`}
+          summary={`${nebulaLevel === 0 ? t('common.auto', 'تلقائي') : `Lv.${nebulaLevel}`}${capSummarySuffix}`}
           enabled={nebulaEnabled}
           onToggle={v => setMonsterOption('nebula', v)}
           comingSoon={false}
@@ -1429,6 +1485,7 @@ function TaskTabContentInner({
               onChange={handleNebulaLevelChange}
             />
           </div>
+          {renderMaxSoldierCap()}
         </TaskRow>
 
         {/* 3) الأطلال */}
