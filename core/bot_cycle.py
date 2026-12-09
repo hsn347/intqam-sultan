@@ -39,6 +39,7 @@ from tasks import (
     MaterialSynthesisTask,
     MaterialWorkshopTask,
     MerchantShipTask,
+    PalaceRallySpeedupTask,
     PetTask,
     PortTask,
     ResearchTask,
@@ -118,6 +119,7 @@ TASK_METADATA: Dict[str, Tuple[str, str]] = {
     "skills": ("⚡", "مهارات اللورد"),
     "watermill": ("🌾", "مكافأة الحقول"),
     "march_manager": ("⚔️", "مدير المسيرات"),
+    "palace_rally_speedup": ("🏰", "تسريع حشود القصر"),
 }
 
 # المهام التلقائية الإلزامية: تعمل دائماً بدون اشتراط إذن المستخدم ما لم يعطلها صراحة
@@ -265,6 +267,11 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
         "caravan": {
             "enabled": False,
         },
+        "palace_rally_speedup": {
+            "enabled": False,
+            "allow_gold": False,
+            "max_speedups_per_rally": 15,
+        },
         "march_manager": {
             "enabled": False,
             "max_duration_minutes": 20,
@@ -331,11 +338,28 @@ _INTERVAL_META_KEYS: Set[str] = {
 # دوال دورة البوت الحية (Delegated from CastleBot)
 # ═════════════════════════════════════════════════════════════════════════════
 
-def reload_config_from_db(bot: Any) -> None:
+def is_palace_combat_mode_enabled(bot: Any) -> bool:
+    """التحقق الفوري (0-Network) مما إذا كان وضع القتال الصافي للقصر الملكي مفعّلاً ومسموحاً للقلعة."""
+    if not getattr(bot, "_access_valid", True):
+        return False
+    allowed = getattr(bot, "_allowed_tasks", None)
+    if allowed is not None and "palace_rally_speedup" not in allowed:
+        return False
+    cfg = getattr(bot, "config", None) or {}
+    tasks_cfg = cfg.get("tasks") if isinstance(cfg.get("tasks"), dict) else {}
+    p_cfg = tasks_cfg.get("palace_rally_speedup") or cfg.get("palace_rally_speedup")
+    return isinstance(p_cfg, dict) and bool(p_cfg.get("enabled", False))
+
+
+def reload_config_from_db(bot: Any, *, trigger_wake: bool = True) -> None:
     """إعادة تحميل إعدادات وتفضيلات الحساب والباقة المحدثة من قاعدة البيانات بداية كل دورة."""
     try:
         import core.database as db
         import core.user_tasks as user_tasks_mod
+
+        prev_palace_enabled = is_palace_combat_mode_enabled(bot)
+        prev_tasks_cfg = (bot.config or {}).get("tasks") if isinstance(getattr(bot, "config", None), dict) else {}
+        prev_palace_cfg = dict(prev_tasks_cfg.get("palace_rally_speedup") or {}) if isinstance(prev_tasks_cfg, dict) else {}
 
         c_data = (
             db.get_castle_by_id(bot.castle_id)
@@ -388,6 +412,13 @@ def reload_config_from_db(bot: Any) -> None:
         bot._allowed_tasks = allowed_tasks
         if allowed_tasks is not None:
             bot.config = user_tasks_mod.apply_allowed_tasks_to_runtime_config(bot.config, allowed_tasks)
+
+        if trigger_wake and getattr(bot, "is_running", False) and hasattr(bot, "wake_now"):
+            now_palace_enabled = is_palace_combat_mode_enabled(bot)
+            now_tasks_cfg = (bot.config or {}).get("tasks") if isinstance(getattr(bot, "config", None), dict) else {}
+            now_palace_cfg = dict(now_tasks_cfg.get("palace_rally_speedup") or {}) if isinstance(now_tasks_cfg, dict) else {}
+            if (now_palace_enabled != prev_palace_enabled and (now_palace_enabled or getattr(bot, "conn", None) is not None)) or (now_palace_enabled and now_palace_cfg != prev_palace_cfg):
+                bot.wake_now()
     except Exception:
         pass
 
@@ -610,15 +641,85 @@ def sync_live_data_to_db(bot: Any) -> None:
         bot.log(f"⚠️ خطأ أثناء حفظ لقطة الذاكرة الحية: {e}")
 
 
+async def execute_palace_combat_mode(bot: Any, *, force_sync_status: bool = True) -> str:
+    """
+    وضع القتال الصافي لحرب القصر الملكي (Palace-Only Combat Mode) مع الكشف الذكي لحالة الحدث:
+      - يتحقق مرة واحدة عبر CMD 1050/5 (للقلاع المفعّلة فيها المهمة فقط) هل الحدث نشط أو يبدأ خلال ≤ 15 دقيقة.
+      - إذا كان الحدث مغلقاً وأكثر من 15 دقيقة على بدايته -> يحفظ موعد الاستيقاظ المقصّر ويعيد "skipped_peace"
+        لتشغيل المهام الدورية العادية دون تعليق القلعة.
+      - إذا كان الحدث نشطاً أو خلال ≤ 15 دقيقة أو تعذر رد 1050/5 (Fail-Safe) -> يدخل المراقبة الحية
+        ويخرج تلقائياً ("war_ended") فور انتهاء الحدث عبر إشعار 300 مع بقاء الزر مفعّلاً للحدث القادم.
+    """
+    cb_err_cls = getattr(_tasks_pkg, "ConnectionCircuitBreakerError", ConnectionCircuitBreakerError)
+    wake_ev = getattr(bot, "_wake_event", None)
+    if wake_ev is not None:
+        wake_ev.clear()
+
+    task_cls = getattr(_tasks_pkg, "PalaceRallySpeedupTask", PalaceRallySpeedupTask)
+    task_instance = task_cls(bot.conn, bot.log, bot.config)
+
+    # فحص حالة حرب القصر مرة واحدة للجلسة (بدون استعلام مكرر إذا سبق فحصها في نفس الدورة)
+    km = task_instance.get_ctrl("kingdomMapCtrl")
+    already_synced = isinstance(km, dict) and km.get("kingWarSyncedAt") is not None
+    if force_sync_status or not already_synced:
+        await task_instance.sync_kingdom_war_status_once()
+
+    decision, wake_at, ready_reason = task_instance.evaluate_palace_war_readiness()
+    if decision == "normal":
+        bot._palace_next_wake_ts = wake_at
+        bot.log(f"🕊️ [القصر] {ready_reason} — تنفيذ المهام الدورية العادية.")
+        return "skipped_peace"
+
+    bot._palace_next_wake_ts = None
+    bot._set_state("connected", "⚔️ مراقبة حشود القصر الحية (وضع القتال الصافي)")
+    bot.log(f"🏰 [وضع القتال الصافي] {ready_reason} — تعليق المهام الدورية وتكريس الاتصال الحي للقصر الملكي...")
+
+    def _check_still_enabled() -> bool:
+        reload_config_from_db(bot, trigger_wake=False)
+        if not getattr(bot, "_access_valid", True):
+            return False
+        eligible, block_reason = check_cycle_eligibility(bot)
+        if not eligible:
+            bot.log(f"🛑 [القصر] {block_reason}")
+            return False
+        return is_palace_combat_mode_enabled(bot)
+
+    exit_reason = "disabled"
+    try:
+        res = await task_instance.run_live_watch(bot, _check_still_enabled)
+        if res and isinstance(res.data, dict) and res.data.get("exit_reason"):
+            exit_reason = str(res.data["exit_reason"])
+        emoji, title = TASK_METADATA.get("palace_rally_speedup", ("🏰", "تسريع حشود القصر"))
+        msg = f": {res.message}" if res and res.message else ""
+        bot.log_brief(f"{emoji} [{bot.short_name}] {title}{msg} ✅")
+    except (ConcurrentLoginError, cb_err_cls, asyncio.CancelledError):
+        raise
+    except Exception as exc:
+        emoji, title = TASK_METADATA.get("palace_rally_speedup", ("🏰", "تسريع حشود القصر"))
+        bot.log_brief(f"{emoji} [{bot.short_name}] {title}: خطأ ({exc}) ❌")
+    finally:
+        if bot.conn and getattr(bot.conn, "is_connected", False):
+            sync_live_data_to_db(bot)
+    return exit_reason
+
+
 async def execute_tasks(bot: Any) -> None:
     """تشغيل كافة المهام المسجلة في REGISTERED_TASKS تلقائياً وفق إعدادات القلعة وصلاحيات المستخدم."""
-    reload_config_from_db(bot)
+    reload_config_from_db(bot, trigger_wake=False)
     if not getattr(bot, "_access_valid", True):
         stop_msg = getattr(bot, "_access_reason", "") or "اشتراك الحساب غير سارٍ حالياً"
         bot.log(f"🔒 [الاشتراك] {stop_msg} — إيقاف الدورة بأمان.")
         bot.is_running = False
         bot._set_state("idle", stop_msg)
         return
+
+    if is_palace_combat_mode_enabled(bot):
+        mode_exit = await execute_palace_combat_mode(bot, force_sync_status=True)
+        if mode_exit == "disabled":
+            return
+        # إذا كان الحدث مغلقاً (skipped_peace) أو انتهى للتو (war_ended) -> متابعة المهام الدورية العادية فوراً
+        if not bot.conn or not getattr(bot.conn, "is_connected", False):
+            return
 
     bot.log("⚡ [المهام] بدء دورة الفحص والتنفيذ...")
     tasks_config = bot.config.get("tasks", {})
@@ -693,6 +794,16 @@ async def execute_tasks(bot: Any) -> None:
 
     bot.log("✓ [المهام] اكتملت الدورة بنجاح.")
     sync_live_data_to_db(bot)
+
+    # في حال تم تفعيل وضع القصر الملكي أو دخل الوقت نافذة الاستعداد (15د) أثناء الدورة العادية، انتقل فوراً على نفس المقبس
+    reload_config_from_db(bot, trigger_wake=False)
+    if (
+        getattr(bot, "_access_valid", True)
+        and is_palace_combat_mode_enabled(bot)
+        and bot.conn
+        and getattr(bot.conn, "is_connected", False)
+    ):
+        await execute_palace_combat_mode(bot, force_sync_status=False)
 
 
 def check_cycle_eligibility(bot: Any) -> Tuple[bool, str]:

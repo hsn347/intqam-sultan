@@ -27,7 +27,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from Crypto.Cipher import DES
 
 from core.live_memory import LiveMemoryEngine
@@ -151,10 +151,13 @@ CMD_METADATA_MAP: Dict[Tuple[str, str], Tuple[str, str]] = {
     # ── 1. التهيئة والمزامنة (Init & Sync) ──
     ("1000", "1"): ("🌐", "تهيئة اللعبة"),
     ("1000", "2"): ("🔄", "مزامنة الحساب"),
+    ("1006", "1000"): ("🗺️", "مزامنة قطاع الخريطة"),
     ("1007", "1000"): ("🏇", "مزامنة الفيالق"),
     ("1007", "2"): ("🏇", "إرسال مسير"),
+    ("1007", "23"): ("⚡", "تسريع مسيرة/حشد"),
     ("1007", "1"): ("🏇", "إرسال مسير"),
     ("1008", "1"): ("🗺️", "خريطة العالم"),
+    ("1050", "5"): ("👑", "حالة حرب القصر"),
 
     # ── 2. الموارد والمدينة والبناء (City & Resources) ──
     ("1001", "8"): ("🌾", "حصد الموارد"),
@@ -1604,9 +1607,54 @@ class GameConnection:
         self.session_init_complete: asyncio.Event = asyncio.Event()
         self.notify_log_callback: Optional[Callable[[str], None]] = None
         self.brief_log_callback: Optional[Callable[[str], None]] = None
+        self._notify_listeners: List[Tuple[Optional[Set[str]], Callable[[Dict[str, Any], Dict[str, Any]], None]]] = []
         self._seen_unhandled_notifies: Set[str] = set()
         # تعطيل طباعة إشعارات السوكت في التيرمنال مؤقتاً بناءً على رغبة المطور
         self.enable_notification_logging: bool = False
+
+    def register_notify_listener(
+        self,
+        notify_ids: Optional[Iterable[str]],
+        callback: Callable[[Dict[str, Any], Dict[str, Any]], None],
+    ) -> None:
+        """
+        تسجيل مستمع حدثي فوري (0ms Polling / Zero CPU Idle) للإشعارات الواردة في _recv_loop.
+        notify_ids: قائمة معرفات الإشعارات (مثل {'202', 'NOTIFY_LOCAL_QUEUE_SYNC', '201', 'NOTIFY_MAP_SYNC'}) أو None للكل.
+        """
+        if not callable(callback):
+            return
+        self.unregister_notify_listener(callback)
+        norm_ids: Optional[Set[str]] = (
+            {str(n).strip().upper() for n in notify_ids if n is not None and str(n).strip()}
+            if notify_ids is not None
+            else None
+        )
+        self._notify_listeners.append((norm_ids, callback))
+
+    def unregister_notify_listener(
+        self,
+        callback: Callable[[Dict[str, Any], Dict[str, Any]], None],
+    ) -> None:
+        """إلغاء تسجيل مستمع إشعارات فوري بأمان."""
+        self._notify_listeners = [
+            (ids, cb) for ids, cb in self._notify_listeners if cb is not callback
+        ]
+
+    def _dispatch_notify_listeners(self, parsed: Dict[str, Any], report: Dict[str, Any]) -> None:
+        """تمرير الإشعار الفوري للمستمعين المسجلين بعزل كامل للأخطاء."""
+        if not self._notify_listeners:
+            return
+        n_id = str(report.get("notify_id") or "").strip().upper()
+        c_data = parsed.get("data") if isinstance(parsed.get("data"), dict) else {}
+        raw_nid = str(c_data.get("notifyID") or "").strip().upper()
+        matched_tokens = {tok for tok in (n_id, raw_nid) if tok}
+        for target_ids, cb in list(self._notify_listeners):
+            if target_ids is not None and not (matched_tokens & target_ids):
+                continue
+            try:
+                cb(parsed, report)
+            except Exception as exc:
+                log.debug(f"[{getattr(self.account, 'email', 'Client')}] استثناء في مستمع الإشعارات: {exc}")
 
     @property
     def account_short_name(self) -> str:
@@ -1968,6 +2016,7 @@ class GameConnection:
                         if report.get("is_notification"):
                             self._log_notification(report)
                             self._handle_server_status_notification(parsed, report)
+                            self._dispatch_notify_listeners(parsed, report)
 
                         # إشعار اكتمال تحميل المتحكمات الأساسية (فقط عند 1000/1 أو جهوزية المتحكمات الحرجة فعلياً)
                         if cmd_s in ('1000', 'onemt_1000') or (

@@ -42,6 +42,7 @@ export interface TaskTabDef {
 export interface TaskCatalogItem {
   key: string
   tab: string
+  exclusive?: boolean
   label_ar: string
   label_en: string
   label_tr: string
@@ -150,6 +151,11 @@ export interface StaminaConfig {
   gold_buy_stamina_amount: number
 }
 
+export interface PalaceRallySpeedupConfig extends BaseTaskConfig {
+  allow_gold: boolean
+  max_speedups_per_rally: number
+}
+
 export type EquipmentCategory = 'weapon' | 'clothes' | 'helmet' | 'trousers' | 'shoes' | 'ring'
 
 export interface TrainLevels {
@@ -229,6 +235,7 @@ export interface CastleConfig {
   fountain: BaseTaskConfig & { resources: string[]; allow_gold: boolean; gold_times: number; use_gold?: boolean }
   material_workshop?: MaterialWorkshopConfig
   caravan: BaseTaskConfig
+  palace_rally_speedup?: PalaceRallySpeedupConfig
   port_delegate: BaseTaskConfig & { shop_item: string }
   savings_bank: BaseTaskConfig & { days: number }
   building: BaseTaskConfig & { upgrade_castle: boolean; speedup_castle: boolean; upgrade_support_buildings: boolean; target_buildings?: Record<string, boolean> }
@@ -306,6 +313,7 @@ export const DEFAULT_CASTLE_CONFIG: CastleConfig = {
   fountain: { enabled: true, resources: ['food'], allow_gold: false, gold_times: 0 },
   material_workshop: { enabled: false, selected_materials: [200101, 200201, 200301, 200401, 200501, 200601] },
   caravan: { enabled: false },
+  palace_rally_speedup: { enabled: false, allow_gold: false, max_speedups_per_rally: 15 },
   port_delegate: { enabled: false, shop_item: 'all' },
   savings_bank: { enabled: false, days: 7 },
   building: { enabled: false, upgrade_castle: false, speedup_castle: false, upgrade_support_buildings: false },

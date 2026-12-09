@@ -22,7 +22,8 @@ import { AdminLiveProcessesView } from './AdminLiveProcesses'
 import type { User, Castle } from '../types'
 import toast from 'react-hot-toast'
 
-const TOTAL_CATALOG_TASKS = 29
+const STANDARD_CATALOG_TASKS = 29
+const TOTAL_CATALOG_TASKS = 30
 
 export const isSuperAdminUser = (u?: Partial<User> | null) => {
   if (!u) return false
@@ -73,10 +74,12 @@ function getUserStatusMeta(u: User) {
   const maxCastles = Number(u.subscription?.max_castles_allowed ?? 0)
   const pendingCastles = Number(u.subscription?.pending_castles_count ?? 0)
   const runningCastles = Number(u.subscription?.running_castles_count ?? 0)
+  const hasExclusiveTask = Array.isArray(u.allowed_tasks) && u.allowed_tasks.includes('palace_rally_speedup')
   const allowedTasksCount = u.allowed_tasks === null || u.allowed_tasks === undefined
-    ? TOTAL_CATALOG_TASKS
+    ? STANDARD_CATALOG_TASKS
     : (typeof u.allowed_tasks_count === 'number' ? u.allowed_tasks_count : u.allowed_tasks.length)
-  const isAllTasks = u.allowed_tasks === null || u.allowed_tasks === undefined || allowedTasksCount >= TOTAL_CATALOG_TASKS
+  const effectiveTasksDenominator = hasExclusiveTask ? TOTAL_CATALOG_TASKS : STANDARD_CATALOG_TASKS
+  const isAllTasks = u.allowed_tasks === null || u.allowed_tasks === undefined || allowedTasksCount >= effectiveTasksDenominator
 
   return {
     expDate: hasValidExp ? expDate : null,
@@ -93,6 +96,8 @@ function getUserStatusMeta(u: User) {
     pendingCastles,
     runningCastles,
     allowedTasksCount,
+    effectiveTasksDenominator,
+    hasExclusiveTask,
     isAllTasks,
   }
 }
@@ -885,7 +890,10 @@ export function AdminPage() {
                               }`}
                             >
                               <SlidersHorizontal size={11} />
-                              <span>{meta.allowedTasksCount}/{TOTAL_CATALOG_TASKS}</span>
+                              <span>{meta.allowedTasksCount}/{meta.effectiveTasksDenominator}</span>
+                              {meta.hasExclusiveTask && (
+                                <span className="text-[10px]" title={t('admin.modals.exclusiveTaskBadge')}>🏰</span>
+                              )}
                             </button>
                           </td>
 
@@ -1011,7 +1019,7 @@ export function AdminPage() {
                           <div className={`font-mono font-bold text-xs ${
                             meta.isAllTasks ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'
                           }`}>
-                            {meta.allowedTasksCount}/{TOTAL_CATALOG_TASKS}
+                            {meta.allowedTasksCount}/{meta.effectiveTasksDenominator}{meta.hasExclusiveTask ? ' 🏰' : ''}
                           </div>
                         </button>
 

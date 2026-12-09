@@ -1181,13 +1181,23 @@ export async function activateWebshareAccount(accountId: string): Promise<{
 // 📋 كتالوج المهام المسموحة لكل مستخدم (Tasks Catalog API)
 // ══════════════════════════════════════════════════════════════════
 
-export async function fetchTasksCatalog(): Promise<{ tabs: TaskTabDef[]; tasks: TaskCatalogItem[]; total: number }> {
+export async function fetchTasksCatalog(): Promise<{ tabs: TaskTabDef[]; tasks: TaskCatalogItem[]; total: number; standard_total: number; exclusive_keys: string[] }> {
   const authHeaders = await getAuthHeader()
   const res = await fetch(`${getApiBaseUrl()}/api/tasks/catalog`, { headers: authHeaders })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.detail || 'Failed to load tasks catalog')
   const tasks: TaskCatalogItem[] = data.tasks || []
-  return { tabs: data.tabs || [], tasks, total: Number(data.total ?? tasks.length) }
+  const exclusiveKeys: string[] = Array.isArray(data.exclusive_keys)
+    ? data.exclusive_keys
+    : tasks.filter(x => x.exclusive).map(x => x.key)
+  const standardTotal = Number(data.standard_total ?? (tasks.length - exclusiveKeys.length))
+  return {
+    tabs: data.tabs || [],
+    tasks,
+    total: Number(data.total ?? tasks.length),
+    standard_total: standardTotal,
+    exclusive_keys: exclusiveKeys,
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════

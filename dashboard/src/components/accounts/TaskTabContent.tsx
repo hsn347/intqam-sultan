@@ -5,7 +5,7 @@ import { Toggle } from '../ui/Toggle'
 import { TaskTabs, TABS } from './TaskTabs'
 import { useUpdateCastleConfig } from '../../hooks/useCastles'
 import { updateCastle } from '../../lib/botApi'
-import type { Castle, TaskTab, CastleConfig, StaminaConfig } from '../../types'
+import type { Castle, TaskTab, CastleConfig, StaminaConfig, PalaceRallySpeedupConfig } from '../../types'
 import { useTranslation } from 'react-i18next'
 import toast from 'react-hot-toast'
 import { localizeApiError } from '../../lib/localize'
@@ -751,6 +751,7 @@ function TaskTabContentInner({
     const materialWorkshopDraft = (currentDraft as any)?.material_workshop
     const staminaDraft = (currentDraft as any)?.stamina
     const caravanDraft = (currentDraft as any)?.caravan
+    const palaceRallySpeedupDraft = (currentDraft as any)?.palace_rally_speedup
     const marchManagerDraft = (currentDraft as any)?.march_manager
     isSavingRef.current = true
     setSaveStatus('saving')
@@ -779,6 +780,7 @@ function TaskTabContentInner({
         material_workshop: materialWorkshopDraft,
         stamina: staminaDraft,
         caravan: caravanDraft,
+        palace_rally_speedup: palaceRallySpeedupDraft,
         march_manager: marchManagerDraft,
       } as any)
       lastSavedConfigRef.current = JSON.parse(JSON.stringify(currentDraft))
@@ -997,6 +999,7 @@ function TaskTabContentInner({
     const materialWorkshopConfig = (draftConfig as any)?.material_workshop
     const staminaConfig = (draftConfig as any)?.stamina
     const caravanConfig = (draftConfig as any)?.caravan
+    const palaceRallySpeedupConfig = (draftConfig as any)?.palace_rally_speedup
     const marchManagerConfig = (draftConfig as any)?.march_manager
     const payloadToSave = {
       ...(fountainConfig !== undefined ? { fountain: fountainConfig } : {}),
@@ -1022,6 +1025,7 @@ function TaskTabContentInner({
       ...(materialWorkshopConfig !== undefined ? { material_workshop: materialWorkshopConfig } : {}),
       ...(staminaConfig !== undefined ? { stamina: staminaConfig } : {}),
       ...(caravanConfig !== undefined ? { caravan: caravanConfig } : {}),
+      ...(palaceRallySpeedupConfig !== undefined ? { palace_rally_speedup: palaceRallySpeedupConfig } : {}),
       ...(marchManagerConfig !== undefined ? { march_manager: marchManagerConfig } : {}),
     }
     try {
@@ -1543,6 +1547,83 @@ function TaskTabContentInner({
           onToggle={v => updateTreasureEscort({ enabled: v })}
           comingSoon={false}
         />
+
+        {/* 5) تسريع حشود القصر الملكي (مهمة حصرية — وضع القتال الصافي) */}
+        {(() => {
+          const rawPalace = ((cfg as any).palace_rally_speedup || {}) as Partial<PalaceRallySpeedupConfig>
+          const palaceCfg: PalaceRallySpeedupConfig = {
+            enabled: Boolean(rawPalace.enabled),
+            allow_gold: Boolean(rawPalace.allow_gold),
+            max_speedups_per_rally:
+              typeof rawPalace.max_speedups_per_rally === 'number' && rawPalace.max_speedups_per_rally >= 1
+                ? Math.min(50, Math.round(rawPalace.max_speedups_per_rally))
+                : 15,
+          }
+          return (
+            <TaskRow
+              id="palace_rally_speedup"
+              emoji="🏰"
+              label={t('tasks.palaceRallySpeedup')}
+              badge={
+                <span className="inline-flex items-center bg-amber-500/15 px-1.5 py-0.5 border border-amber-500/35 rounded-md font-bold text-[10px] text-amber-700 dark:text-amber-300 select-none">
+                  {t('tasks.exclusiveBadge')}
+                </span>
+              }
+              summary={
+                palaceCfg.allow_gold
+                  ? t('tasks.palaceSummaryGold', { max: palaceCfg.max_speedups_per_rally })
+                  : t('tasks.palaceSummaryBagOnly', { max: palaceCfg.max_speedups_per_rally })
+              }
+              summaryTone={palaceCfg.allow_gold ? 'warning' : 'accent'}
+              openWithToggle
+              enabled={palaceCfg.enabled}
+              onToggle={toggle('palace_rally_speedup')}
+              comingSoon={false}
+            >
+              <div className="flex flex-col gap-2 pt-1">
+                <div className="bg-amber-500/10 px-2.5 py-2 border border-amber-500/25 rounded-lg font-semibold text-[11.5px] text-amber-800 dark:text-amber-300 leading-snug">
+                  {t('tasks.palaceCombatNotice')}
+                </div>
+
+                <div
+                  className={clsx(
+                    'flex justify-between items-center gap-2 px-2.5 py-1.5 border rounded-lg task-inner-option-row',
+                    palaceCfg.allow_gold
+                      ? 'bg-amber-500/10 border-amber-500/30'
+                      : 'bg-slate-500/5 dark:bg-white/[0.03] border-slate-300/60 dark:border-white/10'
+                  )}
+                >
+                  <span
+                    className={clsx(
+                      'font-semibold text-xs',
+                      palaceCfg.allow_gold
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-slate-700 dark:text-slate-200'
+                    )}
+                  >
+                    {t('tasks.palaceAllowGold')}
+                  </span>
+                  <Toggle
+                    value={palaceCfg.allow_gold}
+                    onChange={v => update('palace_rally_speedup', { allow_gold: v }, 150)}
+                  />
+                </div>
+
+                <div className="flex justify-between items-center gap-2 bg-slate-500/5 dark:bg-white/[0.03] px-2.5 py-1.5 border border-slate-300/60 dark:border-white/10 rounded-lg task-inner-option-row">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200 text-xs">
+                    {t('tasks.palaceMaxSpeedups')}
+                  </span>
+                  <Stepper
+                    value={palaceCfg.max_speedups_per_rally}
+                    min={1}
+                    max={50}
+                    onChange={v => update('palace_rally_speedup', { max_speedups_per_rally: v }, 200)}
+                  />
+                </div>
+              </div>
+            </TaskRow>
+          )
+        })()}
       </div>
     )
   }

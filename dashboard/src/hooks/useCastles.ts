@@ -147,6 +147,16 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
         : (def.material_workshop?.selected_materials || [200101, 200201, 200301, 200401, 200501, 200601]),
     },
     caravan:            { ...def.caravan,            ...((fc.caravan            as Record<string, unknown>) || {}) },
+    palace_rally_speedup: (() => {
+      const rawP = (fc.palace_rally_speedup as Record<string, unknown>) || {}
+      const rawMax = Number(rawP.max_speedups_per_rally)
+      const clampedMax = Number.isFinite(rawMax) && rawMax >= 1 ? Math.min(50, Math.max(1, Math.round(rawMax))) : 15
+      return {
+        enabled: Boolean(rawP.enabled ?? def.palace_rally_speedup?.enabled ?? false),
+        allow_gold: Boolean(rawP.allow_gold ?? def.palace_rally_speedup?.allow_gold ?? false),
+        max_speedups_per_rally: clampedMax,
+      }
+    })(),
     port_delegate:      { ...def.port_delegate,      ...((fc.port_delegate      as Record<string, unknown>) || {}) },
     savings_bank:       { ...def.savings_bank,       ...((fc.savings_bank       as Record<string, unknown>) || {}), days: [1, 7, 15, 30].includes((fc.savings_bank as { days?: number })?.days as number) ? ((fc.savings_bank as { days?: number }).days as number) : 7 },
     warrior_exchange:   { ...(def.warrior_exchange || { enabled: false, count: 15 }), ...((fc.warrior_exchange as Record<string, unknown>) || {}), count: Math.min(15, Math.max(1, Number((fc.warrior_exchange as { count?: number })?.count) || 15)) },

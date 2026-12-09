@@ -997,6 +997,10 @@ class LiveMemoryEngine:
         "201": ("_handle_notify_map_sync", ("kingdomMapCtrl",), True),
         "MAP_SYNC": ("_handle_notify_map_sync", ("kingdomMapCtrl",), True),
         "NOTIFY_MAP_SYNC": ("_handle_notify_map_sync", ("kingdomMapCtrl",), True),
+        "300": ("_handle_notify_kw_update", ("kingdomMapCtrl",), True),
+        "KW": ("_handle_notify_kw_update", ("kingdomMapCtrl",), True),
+        "NOTIFY_KW": ("_handle_notify_kw_update", ("kingdomMapCtrl",), True),
+        "NOTIFY_KW_UPDATE": ("_handle_notify_kw_update", ("kingdomMapCtrl",), True),
         "450": ("_handle_notify_switch_map", ("kingdomMapCtrl",), True),
         "SWITCH_MAP": ("_handle_notify_switch_map", ("kingdomMapCtrl",), True),
         "NOTIFY_SWITCH_MAP": ("_handle_notify_switch_map", ("kingdomMapCtrl",), True),
@@ -1155,6 +1159,15 @@ class LiveMemoryEngine:
                         controller_status = "merged"
                 except Exception as exc:
                     errors.append(f"cmd_2056_handling: {exc}")
+
+            if not is_err_packet and cmd in ("1050", "onemt_1050"):
+                try:
+                    if self._handle_cmd_1050(subcmd, packet):
+                        if "kingdomMapCtrl" not in merged_controllers:
+                            merged_controllers.append("kingdomMapCtrl")
+                        controller_status = "merged"
+                except Exception as exc:
+                    errors.append(f"cmd_1050_handling: {exc}")
 
             if cmd in ("2015", "onemt_2015") and subcmd == "5" and str(raw_err or "").strip() == "620011":
                 try:
@@ -4118,11 +4131,15 @@ class LiveMemoryEngine:
 
             if m_type == 1 and isinstance(data, dict):
                 for piece_id, piece_data in data.items():
-                    self._map_put_piece(pieces, kid, str(piece_id), self._collect_map_objs(piece_data))
+                    piece_objs = self._collect_map_objs(piece_data)
+                    self._map_put_piece(pieces, kid, str(piece_id), piece_objs)
+                    for obj in piece_objs:
+                        self._sync_palace_owner_from_map_obj(km, obj, kid, "map_201_1")
                 keys.append("ADD_PIECE_MAP")
             elif m_type in (2, 4, 5):
                 for obj in self._collect_map_objs(data):
                     self._map_upsert_obj(pieces, kid, obj)
+                    self._sync_palace_owner_from_map_obj(km, obj, kid, f"map_201_{m_type}")
                 keys.append(f"MAPOBJ({m_type})")
             elif m_type == 3:
                 rm_objs = self._collect_map_objs(data)
@@ -4132,8 +4149,37 @@ class LiveMemoryEngine:
                     self._map_remove_obj(pieces, kid, self._map_obj_key(obj))
                 keys.append("REMOVE_MAPOBJ")
             elif m_type in (11, 12, 14):
-                for q in self._collect_map_queues(data):
+                collected = self._collect_map_queues(data)
+                seen_qids: Set[str] = set()
+                for q in collected:
+                    qid_raw = q.get("id") if q.get("id") is not None else q.get("queueId")
+                    if qid_raw is not None:
+                        seen_qids.add(str(qid_raw))
                     self._map_put_queue(queues, q)
+                if m_type == 14:
+                    # UPDATE_QUEUE (14) قد يصل كتحديث جزئي (مثل {"id": ..., "statusEndTime": ...}) بدون حقل "to"
+                    if isinstance(data, list):
+                        upd_list = data
+                    elif isinstance(data, dict):
+                        if data.get("id") is not None or data.get("queueId") is not None:
+                            upd_list = [data]
+                        else:
+                            upd_list = [v for v in data.values() if isinstance(v, dict)]
+                    else:
+                        upd_list = []
+                    for item in upd_list:
+                        if not isinstance(item, dict):
+                            continue
+                        qid_raw = item.get("id") if item.get("id") is not None else item.get("queueId")
+                        if qid_raw is None:
+                            continue
+                        qid_s = str(qid_raw)
+                        if qid_s in seen_qids:
+                            continue
+                        if qid_s in queues and isinstance(queues[qid_s], dict):
+                            smart_deep_merge(queues[qid_s], item, in_place=True)
+                        elif any(k in item for k in ("statusEndTime", "status", "to", "from", "moveLineType")):
+                            self._map_put_queue(queues, item)
                 keys.append(f"QUEUE({m_type})")
             elif m_type == 13:
                 rm_list = data if isinstance(data, list) else [data]
@@ -4154,6 +4200,226 @@ class LiveMemoryEngine:
                         km[fk] = copy.deepcopy(msg[fk])
                         keys.append(fk)
         return {"ctrl": "kingdomMapCtrl", "updated": True, "keys": keys or ["mapSync"]}
+
+    def _sync_palace_owner_from_map_obj(
+        self,
+        km: Dict[str, Any],
+        obj: Dict[str, Any],
+        kid: str,
+        source: str,
+    ) -> None:
+        """
+        استخلاص مالك القصر الملكي الحي (mapObjTypeCastale = 9 عند 598..602) من حزم NOTIFY_MAP_SYNC (201)
+        مطابق لـ kingdomMapCell.lua:732-733 و worldMapCastle.lua:180-229.
+        """
+        if not isinstance(obj, dict):
+            return
+        my_kid = str(km.get("kingdomId") or km.get("mapId") or "").strip()
+        if my_kid and my_kid != "0" and kid and kid != "0" and kid != my_kid:
+            return
+        try:
+            o_type = int(obj.get("type") if obj.get("type") is not None else obj.get("mapType") or 0)
+        except (ValueError, TypeError):
+            o_type = 0
+        if o_type != 9:
+            return
+        try:
+            ox = int(obj.get("x", -1))
+            oy = int(obj.get("y", -1))
+        except (ValueError, TypeError):
+            ox, oy = -1, -1
+        if ox >= 0 and oy >= 0 and not (598 <= ox <= 602 and 598 <= oy <= 602):
+            return
+        castle_data = obj.get("castle")
+        if not isinstance(castle_data, dict):
+            return
+        war_st = castle_data.get("warStatus")
+        if war_st is not None:
+            km["kingWarStatus"] = war_st
+            try:
+                if int(war_st) in (1, 3):  # close=1 / rule=3 (ليست حرباً نشطة)
+                    km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": f"{source}_peace"}
+                    return
+            except (ValueError, TypeError):
+                pass
+        if "leagueID" in castle_data or "aid" in castle_data:
+            raw_aid = castle_data.get("leagueID") if "leagueID" in castle_data else castle_data.get("aid")
+            aid_s = "" if raw_aid is None else str(raw_aid).strip()
+            if aid_s in ("", "0", "None", "null"):
+                km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": f"{source}_empty"}
+            else:
+                km["_palaceOwnerLive"] = {"aid": aid_s, "isIn": True, "source": source}
+
+    def _handle_notify_kw_update(self, notify_data: Any) -> Dict[str, Any]:
+        """
+        NOTIFY_KW_UPDATE (300): مزامنة لحظية لحرب المملكة وملكية القصر الملكي (gPlaceId=1)
+        مطابق 100% لـ KWKingdomCtrl:onMsg (KWKingdomCtrl.lua:482-509) و kingdomMapCell.lua:595-618:
+          - msgType=2 (placeOccupyAllianceChange): تعيين أو إزالة مالك المبنى الحربي.
+          - msgType=3 (warStatusChange): تحديث kingWarStatus وتفريغ الملاك عند انتهاء الحرب (status != 2).
+          - msgType=4 (placeCaptainChange) و msgType=8 (placeOwnerInfoChange): تحديث بيانات المالك/القائد و isIn.
+        """
+        km, _pieces, _queues = self._map_store()
+        owners = km.get("warBuildingOwnerMap")
+        if not isinstance(owners, dict):
+            owners = {}
+            km["warBuildingOwnerMap"] = owners
+
+        my_kid = str(km.get("kingdomId") or km.get("mapId") or "").strip()
+        items = notify_data if isinstance(notify_data, list) else [notify_data]
+        keys: List[str] = []
+
+        for msg in items:
+            if not isinstance(msg, dict):
+                continue
+            try:
+                m_type = int(msg.get("msgType")) if msg.get("msgType") is not None else None
+            except (ValueError, TypeError):
+                m_type = None
+            data = msg.get("data") if isinstance(msg.get("data"), dict) else {}
+
+            msg_kid = str(data.get("kid") or msg.get("kid") or "").strip()
+            if my_kid and my_kid != "0" and msg_kid and msg_kid != "0" and msg_kid != my_kid:
+                continue
+
+            if m_type == 2:  # placeOccupyAllianceChange
+                pid = str(data.get("placeId") if data.get("placeId") is not None else "").strip()
+                owner = data.get("owner")
+                if pid:
+                    if isinstance(owner, dict):
+                        aid_raw = owner.get("aid") if owner.get("aid") not in (None, "", 0, "0") else owner.get("teamId")
+                        aid_s = "" if aid_raw is None else str(aid_raw).strip()
+                        if aid_s and aid_s not in ("0", "None", "null"):
+                            owners[pid] = copy.deepcopy(owner)
+                            if pid == "1":
+                                is_in = bool(owner.get("isIn", True))
+                                km["_palaceOwnerLive"] = {
+                                    "aid": aid_s if is_in else "",
+                                    "isIn": is_in,
+                                    "source": "kw_300_2",
+                                }
+                            keys.append(f"placeOccupy({pid}:{aid_s})")
+                        else:
+                            owners.pop(pid, None)
+                            if pid == "1":
+                                km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": "kw_300_2_clear"}
+                            keys.append(f"placeClear({pid})")
+                    else:
+                        owners.pop(pid, None)
+                        if pid == "1":
+                            km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": "kw_300_2_clear"}
+                        keys.append(f"placeClear({pid})")
+            elif m_type in (4, 8):  # placeCaptainChange (4) / placeOwnerInfoChange (8)
+                pid = str(data.get("placeId") if data.get("placeId") is not None else "").strip()
+                owner = data.get("owner")
+                if pid:
+                    if isinstance(owner, dict):
+                        owners[pid] = copy.deepcopy(owner)
+                        if pid == "1":
+                            aid_raw = owner.get("aid") if owner.get("aid") not in (None, "", 0, "0") else owner.get("teamId")
+                            aid_s = "" if aid_raw is None else str(aid_raw).strip()
+                            if aid_s in ("0", "None", "null"):
+                                aid_s = ""
+                            # مطابق لـ kingdomMapCell.lua:616: owner.isIn and owner.aid or 0
+                            is_in = bool(owner.get("isIn", True)) if aid_s else False
+                            km["_palaceOwnerLive"] = {
+                                "aid": aid_s if is_in else "",
+                                "isIn": is_in,
+                                "source": f"kw_300_{m_type}",
+                            }
+                        keys.append(f"placeOwner({pid})")
+                    else:
+                        owners.pop(pid, None)
+                        if pid == "1":
+                            km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": f"kw_300_{m_type}_clear"}
+                        keys.append(f"placeOwnerClear({pid})")
+            elif m_type == 3:  # warStatusChange (gKingdomWarStatusType.inWar = 2)
+                war_st = data.get("status")
+                if war_st is not None:
+                    km["kingWarStatus"] = war_st
+                    km["kingWarSyncedAt"] = time.time()
+                    p_raw = data.get("kingdomProtectTime")
+                    if p_raw is None:
+                        p_raw = data.get("protectTime")
+                    try:
+                        p_sec = int(float(p_raw)) if p_raw is not None else 0
+                    except (ValueError, TypeError):
+                        p_sec = 0
+                    if p_sec > 0:
+                        km["kingdomProtectTime"] = p_sec
+                        km["kingWarPhaseEndAt"] = time.time() + p_sec
+                    else:
+                        km["kingWarPhaseEndAt"] = None
+                    try:
+                        if int(war_st) != 2:
+                            owners.clear()
+                            km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": "kw_300_war_end"}
+                    except (ValueError, TypeError):
+                        pass
+                    keys.append(f"warStatus={war_st}")
+            elif m_type == 5:  # kingStatusChange (KWKingdomCtrl.lua:493-495, 530-558)
+                k_data = data.get("kingData") if isinstance(data.get("kingData"), dict) else data
+                war_st = k_data.get("kingWarStatus") if isinstance(k_data, dict) else None
+                if war_st is not None:
+                    km["kingWarStatus"] = war_st
+                    km["kingWarSyncedAt"] = time.time()
+                    p_raw = k_data.get("kingdomProtectTime")
+                    try:
+                        p_sec = int(float(p_raw)) if p_raw is not None else 0
+                    except (ValueError, TypeError):
+                        p_sec = 0
+                    km["kingdomProtectTime"] = max(0, p_sec)
+                    km["kingWarPhaseEndAt"] = (time.time() + p_sec) if p_sec > 0 else None
+                    try:
+                        if int(war_st) != 2:
+                            owners.clear()
+                            km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": "kw_300_5_peace"}
+                    except (ValueError, TypeError):
+                        pass
+                    keys.append(f"kingStatus={war_st}")
+
+        return {"ctrl": "kingdomMapCtrl", "updated": bool(keys), "keys": keys or ["kwUpdate"]}
+
+    def _handle_cmd_1050(self, subcmd: str, packet: Dict[str, Any]) -> bool:
+        """
+        معالجة رد CMD 1050 / SUBCMD 5 (REQ_KW_KING_DATA — KWKingdomCtrl.lua:362-367, 530-558):
+        يستخرج kingWarStatus (1=close, 2=inWar, 3=rule) و kingdomProtectTime (الثواني المتبقية)
+        ويحفظها في init_data['kingdomMapCtrl'] مع طابع الانتهاء المحسوب kingWarPhaseEndAt.
+        """
+        if str(subcmd) != "5":
+            return False
+        data_obj = packet.get("data") if isinstance(packet.get("data"), dict) else {}
+        ret_data = (
+            data_obj.get("retData")
+            if isinstance(data_obj.get("retData"), dict)
+            else (
+                packet.get("retData")
+                if isinstance(packet.get("retData"), dict)
+                else (data_obj if data_obj else packet)
+            )
+        )
+        if not isinstance(ret_data, dict) or "kingWarStatus" not in ret_data:
+            return False
+
+        km, _pieces, _queues = self._map_store()
+        try:
+            war_st = int(ret_data.get("kingWarStatus"))
+        except (ValueError, TypeError):
+            return False
+
+        now_ts = time.time()
+        km["kingWarStatus"] = war_st
+        km["kingWarSyncedAt"] = now_ts
+        p_raw = ret_data.get("kingdomProtectTime")
+        try:
+            p_sec = int(float(p_raw)) if p_raw is not None else 0
+        except (ValueError, TypeError):
+            p_sec = 0
+        km["kingdomProtectTime"] = max(0, p_sec)
+        km["kingWarPhaseEndAt"] = (now_ts + p_sec) if p_sec > 0 else None
+
+        if war_st != 2:
+            km["_palaceOwnerLive"] = {"aid": "", "isIn": False, "source": "cmd_1050_5_peace"}
+        return True
 
     def _handle_notify_map_data(self, notify_data: Any) -> Dict[str, Any]:
         """

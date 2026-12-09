@@ -90,7 +90,9 @@ export function EditUserModal({
 
   const tabs: TaskTabDef[] = catalog?.tabs || []
   const tasks: TaskCatalogItem[] = catalog?.tasks || []
-  const totalTasks = tasks.length || 29
+  const standardKeys = useMemo(() => tasks.filter(x => !x.exclusive).map(x => x.key), [tasks])
+  const totalTasks = tasks.length || 30
+  const standardTotal = standardKeys.length || 29
 
   const [selectedTasks, setSelectedTasks] = useState<Set<string> | null>(() => {
     if (user.allowed_tasks === null || user.allowed_tasks === undefined) return null
@@ -114,12 +116,16 @@ export function EditUserModal({
   }, [saving, onClose])
 
   const effectiveSelected = useMemo(() => {
-    if (selectedTasks === null) return new Set(tasks.map(x => x.key))
+    if (selectedTasks === null) return new Set(standardKeys)
     return selectedTasks
-  }, [selectedTasks, tasks])
+  }, [selectedTasks, standardKeys])
 
-  const selectedCount = selectedTasks === null ? totalTasks : selectedTasks.size
-  const isAllTasksSelected = selectedTasks === null || (tasks.length > 0 && selectedTasks.size >= tasks.length)
+  const selectedCount = selectedTasks === null ? standardTotal : selectedTasks.size
+  const hasExclusiveSelected = useMemo(
+    () => tasks.some(x => x.exclusive && effectiveSelected.has(x.key)),
+    [tasks, effectiveSelected]
+  )
+  const isAllTasksSelected = selectedTasks === null || (standardKeys.length > 0 && standardKeys.every(k => effectiveSelected.has(k)))
 
   const tasksByCategory = useMemo(() => {
     const map: Record<string, TaskCatalogItem[]> = {}
@@ -175,22 +181,26 @@ export function EditUserModal({
   // ── Tasks Toggle Actions ──
   const toggleSingleTask = (key: string) => {
     setSelectedTasks(prev => {
-      const base = prev === null ? new Set(tasks.map(x => x.key)) : new Set(prev)
+      const base = prev === null ? new Set(standardKeys) : new Set(prev)
       if (base.has(key)) base.delete(key)
       else base.add(key)
-      return tasks.length > 0 && base.size >= tasks.length ? null : base
+      return base
     })
   }
 
   const setCategoryAll = (tabId: string, enable: boolean) => {
     const list = tasksByCategory[tabId] || []
     setSelectedTasks(prev => {
-      const base = prev === null ? new Set(tasks.map(x => x.key)) : new Set(prev)
+      const base = prev === null ? new Set(standardKeys) : new Set(prev)
       for (const item of list) {
-        if (enable) base.add(item.key)
-        else base.delete(item.key)
+        if (enable) {
+          // الفتح الجماعي للقسم يشمل المهام القياسية فقط؛ المهام الحصرية تُمنح يدوياً صراحة
+          if (!item.exclusive) base.add(item.key)
+        } else {
+          base.delete(item.key)
+        }
       }
-      return tasks.length > 0 && base.size >= tasks.length ? null : base
+      return base
     })
   }
 
@@ -225,7 +235,7 @@ export function EditUserModal({
       const finalStatus = isSusp ? 'suspended' : (expNow ? 'expired' : 'active')
       const finalExpIso = isLifetime ? LIFETIME_ISO : targetDate.toISOString()
 
-      const allowedPayload: string[] | null = isAllTasksSelected
+      const allowedPayload: string[] | null = selectedTasks === null
         ? null
         : Array.from(effectiveSelected)
 
@@ -619,15 +629,18 @@ export function EditUserModal({
                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                     : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
                 }`}>
-                  {isAllTasksSelected
-                    ? t('admin.modals.allTasksOpen', { total: totalTasks })
-                    : t('admin.modals.tasksSelectedCount', { count: selectedCount, total: totalTasks })}
+                  {isAllTasksSelected && !hasExclusiveSelected
+                    ? t('admin.modals.allTasksOpen', { total: standardTotal })
+                    : t('admin.modals.tasksSelectedCount', {
+                        count: selectedCount,
+                        total: hasExclusiveSelected ? totalTasks : standardTotal,
+                      })}
                 </span>
 
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setSelectedTasks(null)}
+                    onClick={() => setSelectedTasks(new Set(standardKeys))}
                     className="flex items-center gap-1 bg-emerald-600/10 hover:bg-emerald-600/20 px-2 py-1 border border-emerald-500/25 rounded-lg font-bold text-emerald-700 dark:text-emerald-300 text-[11px] whitespace-nowrap cursor-pointer"
                   >
                     <CheckCheck size={12} />
@@ -738,7 +751,14 @@ export function EditUserModal({
                                 : 'bg-white dark:bg-black/25 border-slate-200 dark:border-white/10 text-slate-500 dark:text-gray-400'
                             }`}
                           >
-                            <span className="truncate">{getTaskLabel(item)}</span>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{getTaskLabel(item)}</span>
+                              {item.exclusive && (
+                                <span className="bg-amber-500/15 px-1.5 py-0.5 border border-amber-500/35 rounded font-bold text-[10px] text-amber-700 dark:text-amber-300 shrink-0">
+                                  {t('admin.modals.exclusiveTaskBadge')}
+                                </span>
+                              )}
+                            </div>
                             <span className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 border ${
                               checked
                                 ? 'bg-emerald-600 border-emerald-600 text-white'

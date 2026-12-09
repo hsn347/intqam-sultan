@@ -567,6 +567,11 @@ class StaminaConfigModel(BaseModel):
     gold_trigger_stamina: int = Field(default=50, ge=0)
     gold_buy_stamina_amount: int = Field(default=50, ge=1)
 
+class PalaceRallySpeedupConfigModel(BaseModel):
+    enabled: bool = False
+    allow_gold: bool = False
+    max_speedups_per_rally: int = Field(default=15, ge=1, le=50)
+
 class TreasureEscortConfigModel(BaseModel):
     enabled: bool = False
 
@@ -602,6 +607,7 @@ class CastleConfigModel(BaseModel):
     material_workshop: Optional[MaterialWorkshopConfigModel] = None
     stamina: Optional[StaminaConfigModel] = None
     caravan: Optional[SimpleToggleConfig] = None
+    palace_rally_speedup: Optional[PalaceRallySpeedupConfigModel] = None
     march_manager: Optional[MarchManagerConfigModel] = None
 
     @model_validator(mode="before")
@@ -742,7 +748,7 @@ def get_user_profile(current_user: Dict[str, Any] = Depends(get_current_user)):
     if user_out.get("uid"):
         user_out.update(db.get_user_castle_counts(user_out["uid"]))
     user_out["allowed_tasks"] = (
-        None if is_super_admin(user_out) else db.parse_user_allowed_tasks(user_out.get("allowed_tasks"))
+        None if is_super_admin(user_out) else db.resolve_effective_allowed_tasks(user_out)
     )
     return {"status": "ok", "user": user_out}
 
@@ -778,7 +784,7 @@ def get_user_subscription(current_user: Dict[str, Any] = Depends(get_current_use
     """جلب تفاصيل صلاحية اشتراك المستخدم والمهام المسموحة له"""
     uid = current_user["uid"]
     valid, reason = db.check_user_subscription_db(uid)
-    allowed = None if is_super_admin(current_user) else db.parse_user_allowed_tasks(current_user.get("allowed_tasks"))
+    allowed = None if is_super_admin(current_user) else db.resolve_effective_allowed_tasks(current_user)
     return {
         "valid": valid,
         "reason": reason,
@@ -791,9 +797,16 @@ def get_user_subscription(current_user: Dict[str, Any] = Depends(get_current_use
 
 @app.get("/api/tasks/catalog")
 def get_tasks_catalog(current_user: Dict[str, Any] = Depends(get_current_user)):
-    """جلب الكتالوج المركزي الرسمي للـ 29 مهمة موزّعة على الـ 7 أقسام."""
-    from core.user_tasks import TASK_TABS, TASK_CATALOG
-    return {"status": "ok", "tabs": TASK_TABS, "tasks": TASK_CATALOG, "total": len(TASK_CATALOG)}
+    """جلب الكتالوج المركزي الرسمي للمهام موزّعة على الـ 7 أقسام (مع تمييز المهام الحصرية)."""
+    from core.user_tasks import TASK_TABS, TASK_CATALOG, STANDARD_TASK_KEYS, EXCLUSIVE_TASK_KEYS
+    return {
+        "status": "ok",
+        "tabs": TASK_TABS,
+        "tasks": TASK_CATALOG,
+        "total": len(TASK_CATALOG),
+        "standard_total": len(STANDARD_TASK_KEYS),
+        "exclusive_keys": sorted(EXCLUSIVE_TASK_KEYS),
+    }
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -1107,7 +1120,7 @@ def update_castle(castle_id: str, req: CastleUpdateRequest, current_user: Dict[s
         # مزامنة كائن tasks الفرعي إن وجد لمنع أي تعارض مع الإعدادات المحدثة
         if "tasks" in clean_config and isinstance(clean_config["tasks"], dict):
             for t_k, t_v in validated_updates.items():
-                if t_k in clean_config["tasks"]:
+                if t_k in clean_config["tasks"] or t_k == "palace_rally_speedup":
                     clean_config["tasks"][t_k] = t_v
             clean_config["tasks"].setdefault("daily_quest", {"enabled": True})
             clean_config["tasks"].setdefault("mail_rewards", {"enabled": True})
@@ -1741,7 +1754,7 @@ async def admin_update_subscription(
     old_max_castles = int(target.get("max_castles") or 0)
     old_status = str(target.get("status") or "").strip().lower()
     old_is_banned = bool(target.get("is_banned"))
-    old_parsed_tasks = db.parse_user_allowed_tasks(target.get("allowed_tasks"))
+    old_parsed_tasks = db.resolve_effective_allowed_tasks(target)
     old_tasks_count = total_catalog_tasks if old_parsed_tasks is None else len(old_parsed_tasks)
     target_snap = {
         "target_email": str(target.get("email") or ""),
@@ -1870,7 +1883,7 @@ async def admin_update_subscription(
     new_max_castles = int((updated or {}).get("max_castles") or 0)
     new_status = str((updated or {}).get("status") or "").strip().lower()
     new_is_banned = bool((updated or {}).get("is_banned"))
-    parsed_tasks = db.parse_user_allowed_tasks((updated or {}).get("allowed_tasks"))
+    parsed_tasks = db.resolve_effective_allowed_tasks(updated)
     new_tasks_count = total_catalog_tasks if parsed_tasks is None else len(parsed_tasks)
 
     # حساب فرق الأيام الفعلي بدقة لعرضه في سجل الأحداث
@@ -1891,6 +1904,14 @@ async def admin_update_subscription(
 
     ban_changed = (payload is not None and payload.is_banned is not None and new_is_banned != old_is_banned)
     tasks_changed = ("allowed_tasks" in fields_set) and (old_parsed_tasks != parsed_tasks)
+    if tasks_changed:
+        try:
+            for c_row in db.get_user_castles_summary(uid):
+                em = c_row.get("email")
+                if em and engine.get_bot(em):
+                    engine.reload_bot_config_sync(em)
+        except Exception:
+            pass
     quota_changed = new_max_castles != old_max_castles
     status_changed = new_status != old_status
     other_sub_changed = expiry_changed or quota_changed or tasks_changed or status_changed

@@ -437,6 +437,7 @@ _ENGINE_HOT_ONLY_FILES: Set[str] = {
     "core/bot_cycle.py",
     "core/live_memory.py",
     "core/castle_skin.py",
+    "core/palace_coordinator.py",
     "core/buildings_prereqs.json",
     "core/technology_rules.json",
     "core/proxy_manager.py",

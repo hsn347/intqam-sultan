@@ -228,6 +228,8 @@ def init_db(db_path: Optional[str] = None) -> None:
 
                 # ترحيل آمن وإلغاء جداول نظام الباقات القديم مع الحفاظ الكامل على اشتراكات وحصص المستخدمين
                 _migrate_remove_packages_system(conn)
+                # ترحيل آمن يضمن وجود الإعداد الافتراضي لمهمة تسريع حشود القصر الملكي في جميع القلاع
+                _migrate_add_palace_rally_speedup_config(conn)
 
             _db_initialized = True
             _initialized_paths.add(path)
@@ -462,6 +464,11 @@ DEFAULT_NEW_CASTLE_CONFIG: Dict[str, Any] = {
         "gold_buy_stamina_amount": 50,
     },
     "caravan": {"enabled": False},
+    "palace_rally_speedup": {
+        "enabled": False,
+        "allow_gold": False,
+        "max_speedups_per_rally": 15,
+    },
     "march_manager": {
         "enabled": False,
         "max_duration_minutes": 20,
@@ -1335,7 +1342,7 @@ def _build_admin_users_and_stats(
         u["total_castles_count"] = len(non_rejected)
         u["allowed_castles_count"] = allowed_cnt
         u["running_castles_count"] = running_cnt
-        parsed_tasks = parse_user_allowed_tasks(u.get("allowed_tasks"))
+        parsed_tasks = resolve_effective_allowed_tasks(u)
         u["allowed_tasks"] = parsed_tasks
         u["allowed_tasks_count"] = total_catalog_tasks if parsed_tasks is None else len(parsed_tasks)
 
@@ -2383,14 +2390,15 @@ def _parse_iso_utc(raw: Any) -> Optional[datetime]:
 
 def parse_user_allowed_tasks(raw: Any) -> Optional[List[str]]:
     """
-    تحليل عمود users.allowed_tasks:
-      - None أو فارغ (NULL): جميع المهام الـ 29 مفتوحة (وتشمل أي مهمة جديدة مستقبلاً).
-      - مصفوفة JSON تحتوي كل الـ 29 مهمة: تُعامَل كـ None (بدون تقييد).
-      - مصفوفة JSON جزئية: قائمة المهام المسموحة للمستخدم فقط.
+    تحليل عمود users.allowed_tasks المخزّن في قاعدة البيانات:
+      - None أو فارغ (NULL): الصلاحية القياسية الافتراضية (المهام الـ 29 القياسية، بدون المهام الحصرية).
+      - مصفوفة JSON مطابقة تماماً للمهام الـ 29 القياسية (دون أي مهمة حصرية): تُعامَل كـ None (قياسي افتراضي).
+      - مصفوفة JSON جزئية أو تتضمن أي مهمة حصرية (مثل palace_rally_speedup حتى لو شملت الـ 30 مهمة):
+        تُعاد كمصفوفة صريحة دون اختزالها إلى None حتى لا تُفقد الصلاحية الحصرية.
     """
     if raw is None:
         return None
-    from core.user_tasks import ALL_TASK_SET, normalize_allowed_tasks
+    from core.user_tasks import STANDARD_TASK_SET, normalize_allowed_tasks
 
     if isinstance(raw, str):
         s = raw.strip()
@@ -2408,36 +2416,51 @@ def parse_user_allowed_tasks(raw: Any) -> Optional[List[str]]:
     if parsed is None or not isinstance(parsed, (list, tuple, set)):
         return None
     clean = normalize_allowed_tasks(parsed)
-    if len(clean) >= len(ALL_TASK_SET):
+    if set(clean) == STANDARD_TASK_SET:
         return None
     return clean
 
 
+def resolve_effective_allowed_tasks(user_dict: Optional[Dict[str, Any]]) -> Optional[List[str]]:
+    """
+    احتساب المهام الفعلية المسموحة لمستخدم:
+      - المشرفون: None (صلاحية مطلقة تشمل كافة المهام القياسية والحصرية).
+      - المستخدم العادي عند allowed_tasks=NULL: قائمة المهام الـ 29 القياسية فقط (تستثني الحصرية تلقائياً).
+      - المستخدم العادي بقائمة صريحة: القائمة الصريحة كما منحها المشرف (بما فيها الحصرية إن مُنحت).
+    """
+    if not user_dict or _is_admin_account(user_dict):
+        return None
+    from core.user_tasks import STANDARD_TASK_KEYS
+
+    parsed = parse_user_allowed_tasks(user_dict.get("allowed_tasks"))
+    return list(STANDARD_TASK_KEYS) if parsed is None else parsed
+
+
 def get_user_allowed_tasks(user_id: str) -> Optional[Set[str]]:
-    """جلب مجموعة المهام المسموحة لمستخدم (None = كل المهام مفتوحة / مشرف)."""
+    """جلب مجموعة المهام المسموحة لمستخدم (None = مشرف / صلاحية مطلقة شاملة للحصرية)."""
     u = get_user(user_id)
     if not u or _is_admin_account(u):
         return None
-    parsed = parse_user_allowed_tasks(u.get("allowed_tasks"))
-    return None if parsed is None else set(parsed)
+    resolved = resolve_effective_allowed_tasks(u)
+    return None if resolved is None else set(resolved)
 
 
 def set_user_allowed_tasks(user_id: str, allowed_tasks: Optional[Iterable[str]]) -> Optional[List[str]]:
     """
     تحديث المهام المسموحة للمستخدم:
-      - None أو شاملة لجميع الـ 29 مهمة -> تُحفظ NULL في قاعدة البيانات (كل المهام مفتوحة).
-      - قائمة جزئية (بما فيها قائمة فارغة []) -> تُحفظ كـ JSON.
+      - None أو مطابقة تماماً للمهام الـ 29 القياسية -> تُحفظ NULL (قياسي بدون المهام الحصرية).
+      - أي قائمة جزئية أو قائمة تحتوي مهمة حصرية (مثل palace_rally_speedup) -> تُحفظ كـ JSON صريح.
     """
+    from core.user_tasks import STANDARD_TASK_KEYS, STANDARD_TASK_SET, normalize_allowed_tasks
+
     if allowed_tasks is None:
         db_val: Optional[str] = None
-        result: Optional[List[str]] = None
+        result: Optional[List[str]] = list(STANDARD_TASK_KEYS)
     else:
-        from core.user_tasks import ALL_TASK_SET, normalize_allowed_tasks
-
         clean = normalize_allowed_tasks(list(allowed_tasks))
-        if len(clean) >= len(ALL_TASK_SET):
+        if set(clean) == STANDARD_TASK_SET:
             db_val = None
-            result = None
+            result = list(STANDARD_TASK_KEYS)
         else:
             db_val = json.dumps(clean, ensure_ascii=False)
             result = clean
@@ -2450,7 +2473,7 @@ def set_user_allowed_tasks(user_id: str, allowed_tasks: Optional[Iterable[str]])
 def get_castle_effective_access(castle_id_or_email: str) -> Tuple[bool, str, Optional[Set[str]]]:
     """
     فحص صلاحية تشغيل القلعة والمهام المسموحة لمالكها (تُستدعى بداية كل دورة وعند الحفظ والتشغيل).
-    يعيد: (is_valid, reason, allowed_tasks_or_None_for_all)
+    يعيد: (is_valid, reason, allowed_tasks_or_None_for_admin)
     """
     key = str(castle_id_or_email or "").strip()
     if not key:
@@ -2475,12 +2498,12 @@ def get_castle_effective_access(castle_id_or_email: str) -> Tuple[bool, str, Opt
     if not is_valid:
         return False, reason, set()
 
-    parsed = parse_user_allowed_tasks(u_dict.get("allowed_tasks"))
-    return True, "", (None if parsed is None else set(parsed))
+    resolved = resolve_effective_allowed_tasks(u_dict)
+    return True, "", (None if resolved is None else set(resolved))
 
 
 def get_castles_allowed_tasks_map(castle_user_pairs: List[Tuple[str, str]]) -> Dict[str, Optional[List[str]]]:
-    """استعلام مجمّع لجلب allowed_tasks لكل قلعة من مالكها (0 استعلامات N+1)."""
+    """استعلام مجمّع لجلب allowed_tasks الفعلية لكل قلعة من مالكها (0 استعلامات N+1)."""
     if not castle_user_pairs:
         return {}
     uids = list({uid for _, uid in castle_user_pairs if uid})
@@ -2494,10 +2517,7 @@ def get_castles_allowed_tasks_map(castle_user_pairs: List[Tuple[str, str]]) -> D
             ).fetchall()
         for r in rows:
             d = dict(r)
-            if _is_admin_account(d):
-                user_map[str(d["uid"])] = None
-            else:
-                user_map[str(d["uid"])] = parse_user_allowed_tasks(d.get("allowed_tasks"))
+            user_map[str(d["uid"])] = resolve_effective_allowed_tasks(d)
 
     return {cid: user_map.get(uid) for cid, uid in castle_user_pairs}
 
@@ -2742,5 +2762,57 @@ def _migrate_remove_packages_system(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS user_subscriptions;")
     conn.execute("DROP TABLE IF EXISTS packages;")
     log.info("✓ تم إتمام الترحيل الآمن وإلغاء جداول نظام الباقات القديم بنجاح (جميع المهام مفتوحة للمستخدمين الحاليين).")
+
+
+def _migrate_add_palace_rally_speedup_config(conn: sqlite3.Connection) -> int:
+    """
+    ترحيل آمن متكرر (Idempotent) يضمن وجود المفتاح الافتراضي لمهمة تسريع حشود القصر الملكي
+    (palace_rally_speedup) داخل عمود config لكل القلاع القائمة دون المساس بأي إعداد محفوظ مسبقاً.
+    """
+    default_palace = {
+        "enabled": False,
+        "allow_gold": False,
+        "max_speedups_per_rally": 15,
+    }
+    rows = conn.execute("SELECT castle_id, config FROM castle_states").fetchall()
+    updated = 0
+    for r in rows:
+        cid = r["castle_id"]
+        raw_cfg = r["config"]
+        try:
+            cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) and raw_cfg.strip() else (
+                dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
+            )
+        except Exception:
+            cfg = {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+
+        changed = False
+        if not isinstance(cfg.get("palace_rally_speedup"), dict):
+            cfg["palace_rally_speedup"] = dict(default_palace)
+            changed = True
+        else:
+            p_obj = cfg["palace_rally_speedup"]
+            for k, v in default_palace.items():
+                if k not in p_obj:
+                    p_obj[k] = v
+                    changed = True
+
+        if isinstance(cfg.get("tasks"), dict):
+            if not isinstance(cfg["tasks"].get("palace_rally_speedup"), dict):
+                cfg["tasks"]["palace_rally_speedup"] = dict(cfg["palace_rally_speedup"])
+                changed = True
+
+        if changed:
+            conn.execute(
+                "UPDATE castle_states SET config = ? WHERE castle_id = ?",
+                (json.dumps(cfg, ensure_ascii=False), cid),
+            )
+            updated += 1
+
+    if updated:
+        log.info(f"✓ تم ترحيل إعداد مهمة تسريع حشود القصر (palace_rally_speedup) إلى {updated} قلعة قائمة بنجاح.")
+    return updated
 
 

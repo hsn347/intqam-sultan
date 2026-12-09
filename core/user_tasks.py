@@ -22,8 +22,8 @@ TASK_TABS: List[Dict[str, str]] = [
     {"id": "building",  "label_ar": "التطوير والمكافآت", "label_en": "Growth & Rewards",    "label_tr": "Gelişim ve Ödüller"},
 ]
 
-# ─── كتالوج المهام الـ 29 القابلة للتحكم (مطابق 100% لـ TaskTabContent.tsx) ───────────
-TASK_CATALOG: List[Dict[str, str]] = [
+# ─── كتالوج المهام القابلة للتحكم (29 قياسية + مهام حصرية باختيار المشرف) ───────────
+TASK_CATALOG: List[Dict[str, Any]] = [
     # 1. جمع الموارد
     {"key": "gather_resources",     "tab": "gather",    "label_ar": "جمع الموارد",         "label_en": "Gather Resources",       "label_tr": "Kaynak Toplama"},
     {"key": "gather_speed_buff",    "tab": "gather",    "label_ar": "تسريع الجمع",         "label_en": "Gather Speed Boost",     "label_tr": "Toplama Hızı Artışı"},
@@ -34,6 +34,7 @@ TASK_CATALOG: List[Dict[str, str]] = [
     {"key": "hunt_monsters_nebula", "tab": "combat",    "label_ar": "وحوش السحاب (41–50)",  "label_en": "Nebula Monsters (41–50)", "label_tr": "Bulutsu Canavarları (41–50)"},
     {"key": "explore_ruins",        "tab": "combat",    "label_ar": "استكشاف الأطلال",     "label_en": "Explore Ruins",          "label_tr": "Harabe Keşfi"},
     {"key": "treasure_escort",      "tab": "combat",    "label_ar": "حراسة الكنز",         "label_en": "Treasure Escort",        "label_tr": "Hazine Eskortu"},
+    {"key": "palace_rally_speedup", "tab": "combat",    "exclusive": True, "label_ar": "تسريع حشود القصر الملكي", "label_en": "Palace Rally Speedup", "label_tr": "Saray Akın Hızlandırma"},
     # 4. دعم الموارد
     {"key": "watermill",            "tab": "watermill", "label_ar": "دعم إنتاج الحقول",    "label_en": "Resource Production",    "label_tr": "Kaynak Üretim Desteği"},
     # 5. مساعدة الموارد
@@ -64,6 +65,12 @@ TASK_CATALOG: List[Dict[str, str]] = [
 
 ALL_TASK_KEYS: List[str] = [item["key"] for item in TASK_CATALOG]
 ALL_TASK_SET: Set[str] = set(ALL_TASK_KEYS)
+
+# المهام الحصرية (Opt-in فقط): لا تُمنح تلقائياً للمستخدمين العاديين عند allowed_tasks=NULL،
+# وتُفتح حصراً للمشرف أو لمن يمنحها له المشرف صراحةً من لوحة إدارة المستخدمين.
+EXCLUSIVE_TASK_KEYS: Set[str] = {item["key"] for item in TASK_CATALOG if item.get("exclusive")}
+STANDARD_TASK_KEYS: List[str] = [item["key"] for item in TASK_CATALOG if not item.get("exclusive")]
+STANDARD_TASK_SET: Set[str] = set(STANDARD_TASK_KEYS)
 
 # المهام الفرعية التابعة لمدير المسيرات (march_manager)
 MARCH_SUBTASK_KEYS: Set[str] = {

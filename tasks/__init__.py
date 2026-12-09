@@ -32,6 +32,7 @@ from tasks.material_workshop import MaterialWorkshopTask
 from tasks.stamina import StaminaTask
 from tasks.watermill import WatermillTask
 from tasks.march_manager import MarchManagerTask
+from tasks.palace_rally_speedup import PalaceRallySpeedupTask
 from tasks.exclude_manager import ExcludeManager, get_manager
 
 __all__ = [
@@ -66,6 +67,7 @@ __all__ = [
     "StaminaTask",
     "WatermillTask",
     "MarchManagerTask",
+    "PalaceRallySpeedupTask",
     "ExcludeManager",
     "get_manager",
 ]

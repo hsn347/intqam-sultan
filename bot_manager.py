@@ -109,6 +109,13 @@ class CastleBot:
             else None
         )
 
+        self._log_callback = log_callback
+        self._stop_event = stop_event or threading.Event()
+        self._async_stop = asyncio.Event()
+        self._wake_event = asyncio.Event()
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._palace_next_wake_ts: Optional[float] = None
+
         # تحميل إعدادات الحساب وتفضيلات المستخدم المحفوظة في قاعدة البيانات
         self.reload_config_from_db()
 
@@ -134,10 +141,6 @@ class CastleBot:
                     self.config[k] = v
                     if k in self.config.get("tasks", {}):
                         self.config["tasks"][k] = v
-
-        self._log_callback = log_callback
-        self._stop_event = stop_event or threading.Event()
-        self._async_stop = asyncio.Event()
 
         # بيانات الجلسة والاتصال
         self.account: Optional[AccountSession] = None
@@ -195,6 +198,27 @@ class CastleBot:
     def reload_config_from_db(self):
         """إعادة تحميل إعدادات وتفضيلات الحساب والباقة عبر وحدة core.bot_cycle الساخنة."""
         _cycle().reload_config_from_db(self)
+
+    def wake_now(self):
+        """إيقاظ البوت فوراً من نوم الدورة أو إشعار جلسة القصر بتحديث الإعدادات (Thread-Safe)."""
+        ev = getattr(self, "_wake_event", None)
+        if ev is None:
+            return
+        loop = getattr(self, "_event_loop", None)
+        if loop is not None and not loop.is_closed():
+            try:
+                running = asyncio.get_running_loop()
+            except RuntimeError:
+                running = None
+            if running is loop:
+                ev.set()
+            else:
+                try:
+                    loop.call_soon_threadsafe(ev.set)
+                except RuntimeError:
+                    pass
+        else:
+            ev.set()
 
     def _set_state(self, state: str, message: str, next_run: Optional[str] = None):
         self.conn_state = state
@@ -440,7 +464,9 @@ class CastleBot:
         self.is_running = True
         self.conn_state = "starting"
         self.start_time = time.time()
+        self._event_loop = asyncio.get_running_loop()
         self._async_stop.clear()
+        self._wake_event.clear()
 
         reconnect_wait = int(self.config.get("reconnect_wait_seconds", 30))
         # فرض عدم تجاوز محاولتين كحد أقصى في أي حال
@@ -588,6 +614,21 @@ class CastleBot:
                 else:
                     base_m = max(30, min(180, int(getattr(self, "loop_interval_minutes", 40) or 40)))
                     sleep_duration = random.randint(base_m * 60, (base_m + 10) * 60)
+
+                # تقصير النوم تلقائياً للاستيقاظ قبل بداية حدث القصر الملكي بـ 15 دقيقة
+                palace_wake_ts = getattr(self, "_palace_next_wake_ts", None)
+                if palace_wake_ts is not None:
+                    self._palace_next_wake_ts = None
+                    until_prewar = palace_wake_ts - time.time()
+                    if 15.0 <= until_prewar < sleep_duration:
+                        sleep_duration = int(until_prewar)
+                        self.log(
+                            f"⏰ [القصر] تقصير نوم الدورة إلى {max(1, int(sleep_duration // 60))} دقيقة "
+                            f"للاستيقاظ قبل بداية حدث القصر بـ 15 دقيقة."
+                        )
+                    elif until_prewar < 15.0:
+                        sleep_duration = 10
+                        self.log("⏰ [القصر] اقترب موعد الاستعداد للحدث — إعادة الاتصال خلال 10 ثوانٍ.")
                 next_ts = time.time() + sleep_duration
                 next_iso = datetime.fromtimestamp(next_ts, timezone.utc).isoformat()
                 next_dt = datetime.fromtimestamp(next_ts).strftime("%H:%M:%S")
@@ -600,11 +641,24 @@ class CastleBot:
                 )
                 self.log(f"😴 انتهت الدورة. الدورة التالية #{self.iteration + 1} في تمام الساعة [{next_dt}] (بعد {int(wait_minutes)} دقيقة)...")
 
-                # انتظار هادئ بدون استهلاك للمعالج (Zero CPU Wait) وقابل للمقاطعة الفورية عند طلب الإيقاف
+                # انتظار هادئ بدون استهلاك للمعالج (Zero CPU Wait) وقابل للمقاطعة الفورية عند الإيقاف أو تفعيل وضع القصر
+                stop_wait_task = asyncio.create_task(self._async_stop.wait())
+                wake_wait_task = asyncio.create_task(self._wake_event.wait())
                 try:
-                    await asyncio.wait_for(self._async_stop.wait(), timeout=float(sleep_duration))
-                except (asyncio.TimeoutError, TimeoutError):
-                    pass
+                    await asyncio.wait(
+                        {stop_wait_task, wake_wait_task},
+                        timeout=float(sleep_duration),
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for wt in (stop_wait_task, wake_wait_task):
+                        if not wt.done():
+                            wt.cancel()
+                    await asyncio.gather(stop_wait_task, wake_wait_task, return_exceptions=True)
+
+                if self._wake_event.is_set() and not self._async_stop.is_set() and not self._stop_event.is_set():
+                    self._wake_event.clear()
+                    self.log("⚡ [إيقاظ فوري] تم رصد تفعيل وضع القتال الصافي (القصر الملكي) — بدء الاتصال فوراً.")
         except asyncio.CancelledError:
             self.log("🛑 تم استلام إشارة إلغاء المهمة الرئيسية للبوت.")
         except Exception as e:
