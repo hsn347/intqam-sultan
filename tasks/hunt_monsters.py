@@ -55,6 +55,7 @@ DEFAULT_COMBAT_MAX_WIN_RATIO = 2.0  # السقف الأعلى لتعبئة ال�
 MIN_LORD_ENERGY = 10                # الخروج الفوري إذا كانت طاقة اللورد أقل من 10
 DEFAULT_WAIT_INTERVAL_SEC = 120.0   # انتظار دقيقتين عند انشغال فيالق الوحوش
 MIN_REMAINING_TIME_FOR_WAIT_SEC = 15.0
+MAX_FIXED_SOLDIERS = 50_000_000     # أقصى قيمة مقبولة لخاصية «عدد الجنود المحدد»
 
 DAILY_MONSTER_TASK_KEYS: Tuple[str, ...] = (
     "kill_monster",
@@ -573,6 +574,32 @@ class HuntMonstersTask(MarchManagerTask):
         max_soldier_level_enabled = bool(self.config.get("max_soldier_level_enabled", False))
         raw_max_slv = self._safe_int(self.config.get("max_soldier_level", 10), 10)
         max_soldier_level = max(1, min(14, raw_max_slv)) if max_soldier_level_enabled else None
+        # الحد الأدنى لمستوى الوحدات: ضمن خيار «نطاق مستوى الوحدات» الواحد (يتبع مفتاح تفعيله)، للهجوم اللانهائي فقط
+        min_soldier_level_enabled = max_soldier_level_enabled and mode != "daily_tasks"
+        raw_min_slv = self._safe_int(self.config.get("min_soldier_level", 1), 1)
+        min_soldier_level = max(1, min(14, raw_min_slv)) if min_soldier_level_enabled else None
+
+        # خاصية «عدد الجنود المحدد» (الهجوم اللانهائي فقط): هجوم فوري بالعدد المحدد دون فحص ضمان القتل ولا نزول تلقائي
+        fixed_soldiers_count: Optional[int] = None
+        if bool(self.config.get("fixed_soldiers_enabled", False)) and mode != "daily_tasks":
+            raw_fixed = self._safe_int(self.config.get("fixed_soldiers_count"), 0)
+            if raw_fixed > 0:
+                fixed_soldiers_count = min(MAX_FIXED_SOLDIERS, raw_fixed)
+            else:
+                self.log("⚠️ [صيد الوحوش] خاصية «عدد الجنود المحدد» مفعّلة لكن العدد غير صالح — تم تجاهلها واستخدام التشكيل التلقائي.")
+
+        def _build_formation(**kw: Any) -> Dict[str, Any]:
+            """تشكيلة العدد الثابت عند تفعيل الخاصية، وإلا التشكيلة القتالية التلقائية دون أي تغيير."""
+            if fixed_soldiers_count is None:
+                return self.build_combat_army_formation(**kw)
+            return self.build_fixed_soldiers_formation(
+                target_count=fixed_soldiers_count,
+                target_type=kw.get("target_type", "monster"),
+                level=kw.get("level", 1),
+                combat_buff_factor=kw.get("combat_buff_factor", 1.0),
+                max_soldier_level=kw.get("max_soldier_level"),
+                min_soldier_level=kw.get("min_soldier_level"),
+            )
 
         max_dur = max(0.0, float(self.config.get("max_duration_sec", self.max_duration_seconds)))
         if max_dur <= 2.0:
@@ -618,6 +645,11 @@ class HuntMonstersTask(MarchManagerTask):
             else f"≥ {min_win_ratio:.2f}×"
         )
         cap_label = f" | سقف الوحدات: ≤ T{max_soldier_level}" if max_soldier_level is not None else ""
+        if min_soldier_level is not None:
+            cap_label += f" | حد أدنى للوحدات: ≥ T{min_soldier_level}"
+        if fixed_soldiers_count is not None:
+            ratio_label = "بدون ضمان قتل"
+            cap_label += f" | عدد ثابت: {fixed_soldiers_count:,} جندي"
         self.log(
             f"⚔️ [صيد الوحوش] الوضع: {mode_label} | النوع: {type_label} | المستوى: {req_level} | "
             f"نطاق القوة: {ratio_label}{cap_label} | طاقة اللورد: {energy_now if energy_now is not None else 'غير معروفة'} | "
@@ -692,7 +724,7 @@ class HuntMonstersTask(MarchManagerTask):
                 base_target_level = live_ceiling
 
             # 5) التشكيل القتالي التلقائي الذكي (0-Network | نطاق 1.0× إلى 2.0×) لجميع الأوضاع دون الاعتماد على التشكيلة المحفوظة
-            formation = self.build_combat_army_formation(
+            formation = _build_formation(
                 target_type=form_target_type,
                 level=current_level,
                 strategy=strategy,
@@ -700,6 +732,7 @@ class HuntMonstersTask(MarchManagerTask):
                 max_win_ratio=max_win_ratio,
                 combat_buff_factor=combat_buff_factor,
                 max_soldier_level=max_soldier_level,
+                min_soldier_level=min_soldier_level,
             )
 
             if not formation.get("ok") or not formation.get("can_kill"):
@@ -747,7 +780,11 @@ class HuntMonstersTask(MarchManagerTask):
                     )
                     stop_reason = (
                         f"{formation.get('reason', 'لا يوجد جنود كافون للقتل المؤكد.')} "
-                        f"(أعلى مستوى مؤكد حالياً: {rec_lv} | لا يوجد فيلق وحوش بالخارج)."
+                        + (
+                            "(لا يوجد فيلق وحوش بالخارج)."
+                            if fixed_soldiers_count is not None
+                            else f"(أعلى مستوى مؤكد حالياً: {rec_lv} | لا يوجد فيلق وحوش بالخارج)."
+                        )
                     )
                     break
 
@@ -774,7 +811,7 @@ class HuntMonstersTask(MarchManagerTask):
             found_type_label = self._monster_type_label(found_monster_type)
 
             if found_lv != current_level:
-                formation = self.build_combat_army_formation(
+                formation = _build_formation(
                     target_type=form_target_type,
                     level=found_lv,
                     strategy=strategy,
@@ -782,6 +819,7 @@ class HuntMonstersTask(MarchManagerTask):
                     max_win_ratio=max_win_ratio,
                     combat_buff_factor=combat_buff_factor,
                     max_soldier_level=max_soldier_level,
+                    min_soldier_level=min_soldier_level,
                 )
                 if not formation.get("ok") or not formation.get("can_kill"):
                     await self._safe_release_target(target, found_target_key)

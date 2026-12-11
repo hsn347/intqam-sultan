@@ -477,6 +477,94 @@ function TaskRow({
   )
 }
 
+const MAX_FIXED_SOLDIERS = 50_000_000
+
+/** حقل «عدد الجنود المحدد» مع قراءة خضراء للرقم (مليون / ألف) لتفادي الخطأ في كتابته */
+function FixedSoldiersField({
+  enabled,
+  count,
+  onChange,
+}: {
+  enabled: boolean
+  count: number
+  onChange: (enabled: boolean, count: number) => void
+}) {
+  const { t } = useTranslation()
+  const [draft, setDraft] = useState(String(count))
+  const [isFocused, setIsFocused] = useState(false)
+
+  useEffect(() => {
+    if (!isFocused) setDraft(String(count))
+  }, [count, isFocused])
+
+  const parsed = draft === '' ? 0 : parseInt(draft, 10)
+  const valid = Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_FIXED_SOLDIERS
+
+  const describe = (n: number) => {
+    const millions = Math.floor(n / 1_000_000)
+    const thousands = Math.floor((n % 1_000_000) / 1_000)
+    const rest = n % 1_000
+    const parts: string[] = []
+    if (millions > 0) parts.push(`${millions.toLocaleString('en-US')} ${t('tasks.unitMillion', 'مليون')}`)
+    if (thousands > 0) parts.push(`${thousands} ${t('tasks.unitThousand', 'ألف')}`)
+    if (rest > 0) parts.push(String(rest))
+    return parts.join(` ${t('tasks.unitAnd', 'و')} `)
+  }
+
+  return (
+    <div className="flex flex-col gap-2 mt-1 pt-2 border-gray-200 dark:border-white/10 border-t">
+      <div className="flex flex-wrap justify-between items-center gap-2.5">
+        <SectionLabel text={t('tasks.fixedSoldiers', 'عدد الجنود المحدد')} noMargin />
+        <Toggle value={enabled} onChange={v => onChange(v, valid ? parsed : count)} size="sm" />
+      </div>
+      {enabled && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap justify-between items-center gap-2.5">
+            <span className="text-[11px] text-gray-500 dark:text-white/55">
+              {t('tasks.fixedSoldiersHint', 'الهجوم بهذا العدد مهما كان مستوى الوحش')}
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              dir="ltr"
+              value={isFocused ? draft : (valid ? parsed.toLocaleString('en-US') : draft)}
+              onFocus={e => {
+                setIsFocused(true)
+                setDraft(String(count))
+                setTimeout(() => e.target.select(), 10)
+              }}
+              onChange={e => {
+                const clean = e.target.value.replace(/[^0-9]/g, '').slice(0, 9)
+                setDraft(clean)
+                const num = clean === '' ? 0 : parseInt(clean, 10)
+                if (num >= 1 && num <= MAX_FIXED_SOLDIERS) onChange(true, num)
+              }}
+              onBlur={() => {
+                setIsFocused(false)
+                if (!valid) setDraft(String(count))
+              }}
+              className={clsx(
+                'h-8 w-36 px-3 rounded-xl text-center text-sm font-semibold bg-white dark:bg-white/5 text-gray-900 dark:text-white border outline-none',
+                valid ? 'border-gray-300 dark:border-white/15 focus:border-emerald-500 dark:focus:border-emerald-400/70' : 'border-rose-500 ring-1 ring-rose-500/40'
+              )}
+            />
+          </div>
+          <div
+            dir="auto"
+            className={clsx('text-[12px] font-bold', valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}
+            style={{ textAlign: 'center' }}
+          >
+            {valid
+              ? `${describe(parsed)} ${t('tasks.soldiersWord', 'جندي')}`
+              : t('tasks.fixedSoldiersInvalid', 'أدخل رقماً بين 1 و 50,000,000')}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** عنوان قسم */
 function SectionLabel({ text, noMargin = false }: { text: string; noMargin?: boolean }) {
   return (
@@ -1353,10 +1441,20 @@ function TaskTabContentInner({
     const nebulaEnabled = Boolean(hm.enabled && hm.monster_type === 'nebula')
     const normalLevel = normalEnabled ? Number(hm.monster_level ?? 0) : 0
     const nebulaLevel = nebulaEnabled ? Number(hm.monster_level ?? 0) : 0
+    const fixedSoldiersEnabled = Boolean(hm.fixed_soldiers_enabled ?? false)
+    const fixedSoldiersCount = (() => {
+      const v = Number(hm.fixed_soldiers_count ?? 100000)
+      return Number.isFinite(v) && v >= 1 && v <= MAX_FIXED_SOLDIERS ? Math.trunc(v) : 100000
+    })()
     const maxSoldierLvEnabled = Boolean(hm.max_soldier_level_enabled ?? false)
     const maxSoldierLv = (() => {
       const v = Number(hm.max_soldier_level ?? 10)
       return Number.isFinite(v) && v >= 1 && v <= 14 ? Math.trunc(v) : 10
+    })()
+
+    const minSoldierLv = (() => {
+      const v = Number(hm.min_soldier_level ?? 1)
+      return Number.isFinite(v) && v >= 1 && v <= maxSoldierLv ? Math.trunc(v) : 1
     })()
 
     const FORMATION_SLOTS = [
@@ -1377,6 +1475,9 @@ function TaskTabContentInner({
             monster_type: type,
             monster_level: targetLv,
             max_soldier_level_enabled: maxSoldierLvEnabled,
+            min_soldier_level: minSoldierLv,
+            fixed_soldiers_enabled: fixedSoldiersEnabled,
+            fixed_soldiers_count: fixedSoldiersCount,
             max_soldier_level: maxSoldierLv,
           },
         } as any,
@@ -1384,10 +1485,9 @@ function TaskTabContentInner({
       )
     }
 
-    const setMaxSoldierCap = (capEnabled: boolean, capLevel?: number) => {
-      const cleanLv = capLevel !== undefined
-        ? Math.min(14, Math.max(1, Math.trunc(capLevel)))
-        : maxSoldierLv
+    const setSoldierRange = (rangeEnabled: boolean, lo: number, hi: number) => {
+      const cleanHi = Math.min(14, Math.max(1, Math.trunc(hi)))
+      const cleanLo = Math.min(cleanHi, Math.max(1, Math.trunc(lo)))
       update(
         'march_manager',
         {
@@ -1395,13 +1495,47 @@ function TaskTabContentInner({
             enabled: Boolean(hm.enabled ?? false),
             monster_type: (hm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
             monster_level: Number(hm.monster_level ?? 0) || 0,
-            max_soldier_level_enabled: capEnabled,
-            max_soldier_level: cleanLv,
+            max_soldier_level_enabled: rangeEnabled,
+            max_soldier_level: cleanHi,
+            min_soldier_level: cleanLo,
+            fixed_soldiers_enabled: fixedSoldiersEnabled,
+            fixed_soldiers_count: fixedSoldiersCount,
           },
         } as any,
         150
       )
     }
+
+    // اختيار صريح لكل حد على حدة: لا يتحرك الحد الآخر أبداً (مستوى واحد = الحدان متساويان)
+    const setMinTier = (v: number) => setSoldierRange(true, v, maxSoldierLv)
+    const setMaxTier = (v: number) => setSoldierRange(true, minSoldierLv, v)
+
+    const setFixedSoldiers = (fixedEnabled: boolean, fixedCount: number) => {
+      update(
+        'march_manager',
+        {
+          hunt_monsters: {
+            enabled: Boolean(hm.enabled ?? false),
+            monster_type: (hm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
+            monster_level: Number(hm.monster_level ?? 0) || 0,
+            max_soldier_level_enabled: maxSoldierLvEnabled,
+            max_soldier_level: maxSoldierLv,
+            min_soldier_level: minSoldierLv,
+            fixed_soldiers_enabled: fixedEnabled,
+            fixed_soldiers_count: Math.min(MAX_FIXED_SOLDIERS, Math.max(1, Math.trunc(fixedCount))),
+          },
+        } as any,
+        150
+      )
+    }
+
+    const renderFixedSoldiers = () => (
+      <FixedSoldiersField
+        enabled={fixedSoldiersEnabled}
+        count={fixedSoldiersCount}
+        onChange={setFixedSoldiers}
+      />
+    )
 
     const handleNebulaLevelChange = (v: number) => {
       let clean = v
@@ -1411,30 +1545,45 @@ function TaskTabContentInner({
       setMonsterOption('nebula', true, clean)
     }
 
-    const capSummarySuffix = maxSoldierLvEnabled ? ` • ≤ T${maxSoldierLv}` : ''
+    const soldierRangeLabel = minSoldierLv === maxSoldierLv ? `T${minSoldierLv}` : `T${minSoldierLv}–T${maxSoldierLv}`
+    const capSummarySuffix = `${maxSoldierLvEnabled ? ` • ${soldierRangeLabel}` : ''}${fixedSoldiersEnabled ? ` • ${fixedSoldiersCount.toLocaleString('en-US')}` : ''}`
 
     const renderMaxSoldierCap = () => (
-      <div className="flex flex-col gap-2 mt-1 pt-2 border-white/10 border-t">
+      <div className="flex flex-col gap-2 mt-1 pt-2 border-gray-200 dark:border-white/10 border-t">
         <div className="flex flex-wrap justify-between items-center gap-2.5">
-          <SectionLabel text={t('tasks.maxSoldierLevel', 'الحد الأقصى لمستوى الوحدات')} noMargin />
+          <SectionLabel text={t('tasks.maxSoldierLevel', 'نطاق مستوى الوحدات')} noMargin />
           <Toggle
             value={maxSoldierLvEnabled}
-            onChange={v => setMaxSoldierCap(v, maxSoldierLv)}
+            onChange={v => setSoldierRange(v, minSoldierLv, maxSoldierLv)}
             size="sm"
           />
         </div>
         {maxSoldierLvEnabled && (
-          <div className="flex flex-wrap justify-between items-center gap-2.5">
-            <span className="text-[11px] text-white/55">
-              {t('tasks.maxSoldierLevelHint', 'استبعاد الوحدات الأعلى من هذا المستوى')}
-            </span>
-            <Stepper
-              value={maxSoldierLv}
-              min={1}
-              max={14}
-              formatLabel={v => `T${v}`}
-              onChange={v => setMaxSoldierCap(true, v)}
-            />
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <span className="text-[11px] text-gray-500 dark:text-white/55">
+                {t('tasks.soldierRangeMin', 'من')}
+              </span>
+              <Stepper
+                value={minSoldierLv}
+                min={1}
+                max={maxSoldierLv}
+                formatLabel={v => `T${v}`}
+                onChange={setMinTier}
+              />
+            </div>
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <span className="text-[11px] text-gray-500 dark:text-white/55">
+                {t('tasks.soldierRangeMax', 'إلى')}
+              </span>
+              <Stepper
+                value={maxSoldierLv}
+                min={minSoldierLv}
+                max={14}
+                formatLabel={v => `T${v}`}
+                onChange={setMaxTier}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -1463,6 +1612,7 @@ function TaskTabContentInner({
             />
           </div>
           {renderMaxSoldierCap()}
+          {renderFixedSoldiers()}
         </TaskRow>
 
         {/* 2) وحوش السحاب (41–50 أو 0 تلقائي) */}
@@ -1486,6 +1636,7 @@ function TaskTabContentInner({
             />
           </div>
           {renderMaxSoldierCap()}
+          {renderFixedSoldiers()}
         </TaskRow>
 
         {/* 3) الأطلال */}

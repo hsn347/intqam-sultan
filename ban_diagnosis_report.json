@@ -1,0 +1,1480 @@
+{
+  "report_metadata": {
+    "generated_at_utc": "2026-12-09T21:00:01Z",
+    "source_host": "187.7.79.122 (/var/www/intqam-sultan)",
+    "requested_log_window": "last_7_days",
+    "actual_journalctl_window_available": {
+      "services": [
+        "sultan-engine.service",
+        "sultan-bot.service"
+      ],
+      "earliest_log_utc": "2026-12-09T00:08:00Z",
+      "latest_log_utc": "2026-12-09T21:00:01Z",
+      "total_lines_scanned": 1042861,
+      "note": "systemd journald rotates older entries once journal disk cap is reached; earliest_log_utc reflects actual retained history on VPS at generation time."
+    },
+    "disk_log_files_found": [],
+    "security_redaction": "All passwords, sessionId, auth tokens, and proxy username/password credentials strictly excluded and redacted.",
+    "database_overview": {
+      "total_castles_in_db": 240,
+      "total_accounts_in_session_cache": 281,
+      "network_mode": "residential",
+      "drained_proxy_ips": [
+        "103.130.178.128",
+        "188.221.197.159",
+        "195.40.137.196",
+        "46.202.34.57",
+        "72.46.138.215"
+      ],
+      "active_proxies_in_pool": [
+        {
+          "proxy_index": 2,
+          "ip": "46.203.20.115",
+          "port": 6616,
+          "subnet_24": "46.203.20.0/24",
+          "country_code": "FR",
+          "city_name": "Paris",
+          "asn_name": "Orange",
+          "asn_number": 5511,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 4,
+          "ip": "166.0.42.96",
+          "port": 6104,
+          "subnet_24": "166.0.42.0/24",
+          "country_code": "DE",
+          "city_name": "Frankfurt",
+          "asn_name": "1&1 Versatel Gmbh",
+          "asn_number": 8881,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 6,
+          "ip": "82.21.15.89",
+          "port": 6849,
+          "subnet_24": "82.21.15.0/24",
+          "country_code": "IT",
+          "city_name": "Milan",
+          "asn_name": "Telecom Italia Sparkle S.P.A.",
+          "asn_number": 6762,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 7,
+          "ip": "136.0.170.243",
+          "port": 6246,
+          "subnet_24": "136.0.170.0/24",
+          "country_code": "DE",
+          "city_name": "Frankfurt",
+          "asn_name": "1&1 Versatel Gmbh",
+          "asn_number": 8881,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 8,
+          "ip": "82.21.15.73",
+          "port": 6833,
+          "subnet_24": "82.21.15.0/24",
+          "country_code": "IT",
+          "city_name": "Milan",
+          "asn_name": "Telecom Italia Sparkle S.P.A.",
+          "asn_number": 6762,
+          "is_drained": false
+        }
+      ],
+      "all_proxies_in_pool": [
+        {
+          "proxy_index": 0,
+          "ip": "195.40.137.196",
+          "port": 5917,
+          "subnet_24": "195.40.137.0/24",
+          "country_code": "GB",
+          "city_name": "London",
+          "asn_name": "Glide Student & Residential Limited",
+          "asn_number": 42689,
+          "is_drained": true
+        },
+        {
+          "proxy_index": 1,
+          "ip": "103.130.178.128",
+          "port": 5792,
+          "subnet_24": "103.130.178.0/24",
+          "country_code": "US",
+          "city_name": "Boston",
+          "asn_name": "Comcast Cable Communications, Llc",
+          "asn_number": 7015,
+          "is_drained": true
+        },
+        {
+          "proxy_index": 2,
+          "ip": "46.203.20.115",
+          "port": 6616,
+          "subnet_24": "46.203.20.0/24",
+          "country_code": "FR",
+          "city_name": "Paris",
+          "asn_name": "Orange",
+          "asn_number": 5511,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 3,
+          "ip": "72.46.138.215",
+          "port": 6441,
+          "subnet_24": "72.46.138.0/24",
+          "country_code": "US",
+          "city_name": "Boston",
+          "asn_name": "Comcast Cable Communications, Llc",
+          "asn_number": 7015,
+          "is_drained": true
+        },
+        {
+          "proxy_index": 4,
+          "ip": "166.0.42.96",
+          "port": 6104,
+          "subnet_24": "166.0.42.0/24",
+          "country_code": "DE",
+          "city_name": "Frankfurt",
+          "asn_name": "1&1 Versatel Gmbh",
+          "asn_number": 8881,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 5,
+          "ip": "46.202.34.57",
+          "port": 7823,
+          "subnet_24": "46.202.34.0/24",
+          "country_code": "BE",
+          "city_name": "Brussels",
+          "asn_name": "Orange",
+          "asn_number": 5511,
+          "is_drained": true
+        },
+        {
+          "proxy_index": 6,
+          "ip": "82.21.15.89",
+          "port": 6849,
+          "subnet_24": "82.21.15.0/24",
+          "country_code": "IT",
+          "city_name": "Milan",
+          "asn_name": "Telecom Italia Sparkle S.P.A.",
+          "asn_number": 6762,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 7,
+          "ip": "136.0.170.243",
+          "port": 6246,
+          "subnet_24": "136.0.170.0/24",
+          "country_code": "DE",
+          "city_name": "Frankfurt",
+          "asn_name": "1&1 Versatel Gmbh",
+          "asn_number": 8881,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 8,
+          "ip": "82.21.15.73",
+          "port": 6833,
+          "subnet_24": "82.21.15.0/24",
+          "country_code": "IT",
+          "city_name": "Milan",
+          "asn_name": "Telecom Italia Sparkle S.P.A.",
+          "asn_number": 6762,
+          "is_drained": false
+        },
+        {
+          "proxy_index": 9,
+          "ip": "188.221.197.159",
+          "port": 8624,
+          "subnet_24": "188.221.197.0/24",
+          "country_code": "NL",
+          "city_name": "Hague",
+          "asn_name": "Orange",
+          "asn_number": 5511,
+          "is_drained": true
+        }
+      ],
+      "db_state_breakdown": {
+        "running|waiting|active=1": 191,
+        "running|connected|active=1": 15,
+        "sealed|sealed|active=1": 3,
+        "error|error|active=1": 3,
+        "idle|stopped|active=1": 10,
+        "idle|idle|active=1": 17,
+        "pending|idle|active=0": 1
+      }
+    }
+  },
+  "banned_castles_count": 5,
+  "banned_castles": [
+    {
+      "email": "aazz@1.com",
+      "castle_id": null,
+      "in_database": false,
+      "owner_user_id": null,
+      "castle_level": 20,
+      "kingdom_id": "703",
+      "game_uid": "32229399",
+      "created_at": null,
+      "updated_at": null,
+      "ban_details": {
+        "ban_detected_at_utc": "2026-12-09T09:29:24Z",
+        "seal_type": 2,
+        "seal_reason": "[09:29:24] [aazz@1.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "status_message_db": null,
+        "all_ban_log_events": [
+          {
+            "ts_utc": "2026-12-09T09:29:24Z",
+            "line": "[09:29:24] [aazz@1.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T09:29:24Z",
+            "line": "[09:29:24] [aazz@1.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          }
+        ]
+      },
+      "network_and_proxy": {
+        "proxy_index": null,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "other_castles_same_ip_in_db": null,
+        "other_castles_same_subnet_24_in_db": null,
+        "proxy_switch_or_drain_events_in_logs": [
+          {
+            "ts_utc": "2026-12-09T12:29:14Z",
+            "line": "[12:29:14][INFO][proxy_manager] [ProxyMgr] 🗑️ تم حذف ارتباط البروكسي للقلعة: aazz@1.com"
+          }
+        ],
+        "note": "Deleted from castles.db and user_proxy_bindings.json; proxy IP not logged in surviving journal window"
+      },
+      "device_fingerprint": {
+        "model": "CPH2449",
+        "osVersion": "13",
+        "deviceId": "50a52dd4f0df06d54372ec63fa53d52f",
+        "deviceId_length": 32,
+        "deviceId_format": "32-char lowercase hex (MD5)",
+        "is_deviceId_unique_in_session_cache": true,
+        "duplicate_deviceId_emails": [],
+        "source": "sdk_passport",
+        "cached_at_utc": "2026-12-05T08:24:28.717201+00:00"
+      },
+      "runtime_config": {
+        "loop_interval_minutes": null,
+        "enabled_tasks": null,
+        "march_manager": null,
+        "observed_active_tasks_in_logs": [
+          "arena",
+          "city_harvest",
+          "command_hall",
+          "cure_wounded",
+          "daily_quest",
+          "daily_train",
+          "flower",
+          "forge_equipment",
+          "fountain",
+          "hero_trial",
+          "imperial_mausoleum",
+          "mail_rewards",
+          "march_manager",
+          "material_synthesis",
+          "merchant_ship",
+          "pet",
+          "port",
+          "train",
+          "war_medal",
+          "wonder_merchant"
+        ],
+        "observed_march_subtasks_in_logs": [
+          "gather_resources",
+          "hunt_monsters"
+        ]
+      },
+      "logs_stats_observed_window": {
+        "cycle_banners_count": 11,
+        "gate_login_connections_count": 10,
+        "daily_cycles": {
+          "2026-12-09": 11
+        },
+        "concurrent_login_404_count": 0,
+        "auth_504_or_refresh_count": 0,
+        "auth_406_multilogin_count": 0,
+        "reconnect_count": 0,
+        "server_error_codes": {},
+        "last_40_log_lines_before_ban": [
+          "2026-12-09T08:47:36Z [08:47:36] [aazz@1.com] ⏭️ [wonder_merchant] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:36Z [08:47:36] [aazz@1.com] ⏭️ [material_synthesis] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:36Z [08:47:36] [aazz@1.com] ⏭️ [material_workshop] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:36Z [08:47:36] [aazz@1.com] ⏭️ [forge_equipment] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:36Z [08:47:36] [aazz@1.com] ⏭️ [cure_wounded] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:36Z [08:47:36] [aazz@1.com] ⏭️ [alliance] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] [war_medal] ℹ️ غير متاحة (تتطلب قلعة مستوى 30 على الأقل، الحالي: Lv.20) — تم التجاوز بأمان.",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [daily_train] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [pet] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [fountain] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [train] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [arena] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [hero_trial] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [stamina] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:38Z [08:47:38] [aazz@1.com] ⏭️ [command_hall] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:47:39Z [08:47:39] [aazz@1.com] [march_manager] ⚔️ [MarchManager] بدء دورة مدير المسيرات والفيالق (الميزانية الكلية: 20 دقيقة | سعة الفيالق: 4 | نشطة بالخارج: 0 | شاغرة حالياً: 4).",
+          "2026-12-09T08:47:39Z [08:47:39] [aazz@1.com] [march_manager] ▶️ [MarchManager] تشغيل الأولوية [الوحوش (المود العادي)] (المتبقي من الـ 20د: 00:20:00 | الفيالق الشاغرة: 4)...",
+          "2026-12-09T08:47:39Z [08:47:39] [aazz@1.com] [march_manager] [hunt_monsters] ⚔️ [صيد الوحوش] الوضع: الهجوم اللانهائي | النوع: الوحوش العادية | المستوى: 5 | نطاق القوة: 1.00×–2.00× | طاقة اللورد: 23 | الفيالق الشاغرة: 4",
+          "2026-12-09T08:47:39Z [08:47:39] [aazz@1.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (553, 1037) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 19)",
+          "2026-12-09T08:47:40Z [08:47:40] [aazz@1.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (575, 1038) | المسافة: 22.0",
+          "2026-12-09T08:47:41Z [08:47:41] [aazz@1.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 2,911 جندي [فرسان: 2,911] (أبطال: [1709, 1712, 1711, 1705, 1707]) نحو الوحوش العادية مستوى 5 في (575, 1038) | نسبة القوة: 2.00×",
+          "2026-12-09T08:47:44Z [08:47:44] [aazz@1.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #1 نحو (575, 1038).",
+          "2026-12-09T08:47:45Z [08:47:45] [aazz@1.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (553, 1037) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 19)",
+          "2026-12-09T08:47:47Z [08:47:47] [aazz@1.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (567, 1060) | المسافة: 26.9",
+          "2026-12-09T08:47:48Z [08:47:48] [aazz@1.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 3,101 جندي [فرسان: 3,101] (أبطال: [1718, 1703, 1700, 1701, 1702]) نحو الوحوش العادية مستوى 5 في (567, 1060) | نسبة القوة: 2.00×",
+          "2026-12-09T08:47:51Z [08:47:51] [aazz@1.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #2 نحو (567, 1060).",
+          "2026-12-09T08:47:52Z [08:47:52] [aazz@1.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (553, 1037) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 19)",
+          "2026-12-09T08:47:53Z [08:47:53] [aazz@1.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (537, 1061) | المسافة: 28.8",
+          "2026-12-09T08:47:54Z [08:47:54] [aazz@1.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 1,728 جندي [مشاة: 1,728] (أبطال: []) نحو الوحوش العادية مستوى 5 في (537, 1061) | نسبة القوة: 2.00×",
+          "2026-12-09T08:47:57Z [08:47:57] [aazz@1.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #3 نحو (537, 1061).",
+          "2026-12-09T08:47:58Z [08:47:58] [aazz@1.com] [march_manager] [hunt_monsters] 🏁 [صيد الوحوش] تم إرسال 3 فيلق لصيد الوحوش العادية. (انخفضت طاقة اللورد (8) عن الحد الأدنى (10) — إيقاف الصيد.)",
+          "2026-12-09T08:47:58Z [08:47:58] [aazz@1.com] [march_manager] ✅ [MarchManager -> الوحوش (المود العادي)] تم إرسال 3 فيلق لصيد الوحوش العادية. (انخفضت طاقة اللورد (8) عن الحد الأدنى (10) — إيقاف الصيد.)",
+          "2026-12-09T08:47:58Z [08:47:58] [aazz@1.com] [march_manager] 🏁 [MarchManager] اكتملت دورة مدير المسيرات (نُفّذ: 1 | نجح: 1 | الزمن: 18.7ث / 20د).",
+          "2026-12-09T08:47:58Z [08:47:58] [aazz@1.com] ⏭️ [skills] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:48:01Z [08:48:01] [aazz@1.com] ✓ [المهام] اكتملت الدورة بنجاح.",
+          "2026-12-09T08:48:01Z [08:48:01] [aazz@1.com] 📊 [الذاكرة الحية] تم تحديث بيانات وموارد وصورة القلعة (7MOOOOD03 - Lv.20) في قاعدة البيانات.",
+          "2026-12-09T08:48:01Z [08:48:01] [aazz@1.com] 😴 انتهت الدورة. الدورة التالية #3 في تمام الساعة [09:29:23] (بعد 41 دقيقة)...",
+          "2026-12-09T09:29:23Z 🔄 بدء الدورة رقم #3",
+          "2026-12-09T09:29:23Z [09:29:23] [aazz@1.com] جاري الاتصال بخادم تسجيل الدخول...",
+          "2026-12-09T09:29:23Z [09:29:23][INFO][game_client] [RosClient] تم استرجاع جلسة الحساب (aazz@1.com) من session_cache.json بنجاح."
+        ]
+      }
+    },
+    {
+      "email": "aazz@5.com",
+      "castle_id": null,
+      "in_database": false,
+      "owner_user_id": null,
+      "castle_level": 20,
+      "kingdom_id": "703",
+      "game_uid": "32231773",
+      "created_at": null,
+      "updated_at": null,
+      "ban_details": {
+        "ban_detected_at_utc": "2026-12-09T09:36:11Z",
+        "seal_type": 2,
+        "seal_reason": "[09:36:11] [aazz@5.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "status_message_db": null,
+        "all_ban_log_events": [
+          {
+            "ts_utc": "2026-12-09T09:36:11Z",
+            "line": "[09:36:11] [aazz@5.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T09:36:11Z",
+            "line": "[09:36:11] [aazz@5.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          }
+        ]
+      },
+      "network_and_proxy": {
+        "proxy_index": null,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "other_castles_same_ip_in_db": null,
+        "other_castles_same_subnet_24_in_db": null,
+        "proxy_switch_or_drain_events_in_logs": [
+          {
+            "ts_utc": "2026-12-09T12:29:06Z",
+            "line": "[12:29:06][INFO][proxy_manager] [ProxyMgr] 🗑️ تم حذف ارتباط البروكسي للقلعة: aazz@5.com"
+          }
+        ],
+        "note": "Deleted from castles.db and user_proxy_bindings.json; proxy IP not logged in surviving journal window"
+      },
+      "device_fingerprint": {
+        "model": "M2102J20SG",
+        "osVersion": "11",
+        "deviceId": "b354090cd564ca81f0fca8b6865d5026",
+        "deviceId_length": 32,
+        "deviceId_format": "32-char lowercase hex (MD5)",
+        "is_deviceId_unique_in_session_cache": true,
+        "duplicate_deviceId_emails": [],
+        "source": "sdk_passport",
+        "cached_at_utc": "2026-11-29T18:07:02.018890+00:00"
+      },
+      "runtime_config": {
+        "loop_interval_minutes": null,
+        "enabled_tasks": null,
+        "march_manager": null,
+        "observed_active_tasks_in_logs": [
+          "arena",
+          "city_harvest",
+          "command_hall",
+          "cure_wounded",
+          "daily_quest",
+          "daily_train",
+          "flower",
+          "forge_equipment",
+          "hero_trial",
+          "mail_rewards",
+          "march_manager",
+          "port",
+          "train",
+          "war_medal"
+        ],
+        "observed_march_subtasks_in_logs": [
+          "gather_resources",
+          "hunt_monsters"
+        ]
+      },
+      "logs_stats_observed_window": {
+        "cycle_banners_count": 10,
+        "gate_login_connections_count": 9,
+        "daily_cycles": {
+          "2026-12-09": 10
+        },
+        "concurrent_login_404_count": 0,
+        "auth_504_or_refresh_count": 0,
+        "auth_406_multilogin_count": 0,
+        "reconnect_count": 0,
+        "server_error_codes": {},
+        "last_40_log_lines_before_ban": [
+          "2026-12-09T08:50:17Z [08:50:17] [aazz@5.com] ⏭️ [train] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:50:17Z [08:50:17] [aazz@5.com] ⏭️ [arena] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:50:17Z [08:50:17] [aazz@5.com] ⏭️ [hero_trial] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:50:17Z [08:50:17] [aazz@5.com] ⏭️ [stamina] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:50:17Z [08:50:17] [aazz@5.com] ⏭️ [command_hall] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:50:18Z [08:50:18] [aazz@5.com] [march_manager] ⚔️ [MarchManager] بدء دورة مدير المسيرات والفيالق (الميزانية الكلية: 20 دقيقة | سعة الفيالق: 3 | نشطة بالخارج: 0 | شاغرة حالياً: 3).",
+          "2026-12-09T08:50:18Z [08:50:18] [aazz@5.com] [march_manager] ▶️ [MarchManager] تشغيل الأولوية [الوحوش (المود العادي)] (المتبقي من الـ 20د: 00:20:00 | الفيالق الشاغرة: 3)...",
+          "2026-12-09T08:50:18Z [08:50:18] [aazz@5.com] [march_manager] [hunt_monsters] ⚔️ [صيد الوحوش] الوضع: الهجوم اللانهائي | النوع: الوحوش العادية | المستوى: 5 | نطاق القوة: 1.00×–2.00× | طاقة اللورد: 32 | الفيالق الشاغرة: 3",
+          "2026-12-09T08:50:18Z [08:50:18] [aazz@5.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (965, 26) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 16)",
+          "2026-12-09T08:50:19Z [08:50:19] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (954, 26) | المسافة: 11.0",
+          "2026-12-09T08:50:20Z [08:50:20] [aazz@5.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 2,911 جندي [فرسان: 2,911] (أبطال: [1709, 1711, 1712, 1704, 1705]) نحو الوحوش العادية مستوى 5 في (954, 26) | نسبة القوة: 2.00×",
+          "2026-12-09T08:50:23Z [08:50:23] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #1 نحو (954, 26).",
+          "2026-12-09T08:50:24Z [08:50:24] [aazz@5.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (965, 26) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 16)",
+          "2026-12-09T08:50:25Z [08:50:25] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (956, 16) | المسافة: 13.5",
+          "2026-12-09T08:50:26Z [08:50:26] [aazz@5.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 2,911 جندي [فرسان: 2,911] (أبطال: [1706, 1707, 1718, 1700, 1701]) نحو الوحوش العادية مستوى 5 في (956, 16) | نسبة القوة: 2.00×",
+          "2026-12-09T08:50:29Z [08:50:29] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #2 نحو (956, 16).",
+          "2026-12-09T08:50:30Z [08:50:30] [aazz@5.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (965, 26) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 16)",
+          "2026-12-09T08:50:31Z [08:50:31] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (973, 39) | المسافة: 15.3",
+          "2026-12-09T08:50:32Z [08:50:32] [aazz@5.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 2,911 جندي [فرسان: 2,911] (أبطال: [1702, 1703]) نحو الوحوش العادية مستوى 5 في (973, 39) | نسبة القوة: 2.00×",
+          "2026-12-09T08:50:34Z [08:50:34] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #3 نحو (973, 39).",
+          "2026-12-09T08:50:35Z [08:50:35] [aazz@5.com] [march_manager] [hunt_monsters] ⏳ [صيد الوحوش] نفدت الفيالق الشاغرة — يوجد 3 فيلق وحوش بالخارج؛ انتظار حتى عودة الفيلق (بحد أقصى 120ث | المتبقي من المهلة: 00:19:42).",
+          "2026-12-09T08:51:07Z [08:51:07] [aazz@5.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (965, 26) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 16)",
+          "2026-12-09T08:51:09Z [08:51:09] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (949, 17) | المسافة: 18.4",
+          "2026-12-09T08:51:09Z [08:51:09] [aazz@5.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 2,911 جندي [فرسان: 2,911] (أبطال: [1709, 1711, 1712, 1704, 1705]) نحو الوحوش العادية مستوى 5 في (949, 17) | نسبة القوة: 2.00×",
+          "2026-12-09T08:51:12Z [08:51:12] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #4 نحو (949, 17).",
+          "2026-12-09T08:51:13Z [08:51:13] [aazz@5.com] [march_manager] [hunt_monsters] ⏳ [صيد الوحوش] نفدت الفيالق الشاغرة — يوجد 3 فيلق وحوش بالخارج؛ انتظار حتى عودة الفيلق (بحد أقصى 120ث | المتبقي من المهلة: 00:19:05).",
+          "2026-12-09T08:51:16Z [08:51:16] [aazz@5.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (965, 26) | المملكة: 703 | المستوى المطلوب: 5 (المتاح للقتل حتى: 16)",
+          "2026-12-09T08:51:18Z [08:51:18] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 5 في (983, 22) | المسافة: 18.4",
+          "2026-12-09T08:51:18Z [08:51:18] [aazz@5.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 2,911 جندي [فرسان: 2,911] (أبطال: [1706, 1707, 1718, 1700, 1701]) نحو الوحوش العادية مستوى 5 في (983, 22) | نسبة القوة: 2.00×",
+          "2026-12-09T08:51:21Z [08:51:21] [aazz@5.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #5 نحو (983, 22).",
+          "2026-12-09T08:51:22Z [08:51:22] [aazz@5.com] [march_manager] [hunt_monsters] 🏁 [صيد الوحوش] تم إرسال 5 فيلق لصيد الوحوش العادية. (انخفضت طاقة اللورد (7) عن الحد الأدنى (10) — إيقاف الصيد.)",
+          "2026-12-09T08:51:22Z [08:51:22] [aazz@5.com] [march_manager] ✅ [MarchManager -> الوحوش (المود العادي)] تم إرسال 5 فيلق لصيد الوحوش العادية. (انخفضت طاقة اللورد (7) عن الحد الأدنى (10) — إيقاف الصيد.)",
+          "2026-12-09T08:51:22Z [08:51:22] [aazz@5.com] [march_manager] 🏁 [MarchManager] اكتملت دورة مدير المسيرات (نُفّذ: 1 | نجح: 1 | الزمن: 63.6ث / 20د).",
+          "2026-12-09T08:51:22Z [08:51:22] [aazz@5.com] ⏭️ [skills] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T08:51:24Z [08:51:24] [aazz@5.com] ✓ [المهام] اكتملت الدورة بنجاح.",
+          "2026-12-09T08:51:24Z [08:51:24] [aazz@5.com] 📊 [الذاكرة الحية] تم تحديث بيانات وموارد وصورة القلعة (5za5 - Lv.20) في قاعدة البيانات.",
+          "2026-12-09T08:51:24Z [08:51:24] [aazz@5.com] 😴 انتهت الدورة. الدورة التالية #3 في تمام الساعة [09:36:10] (بعد 44 دقيقة)...",
+          "2026-12-09T09:36:10Z 🔄 بدء الدورة رقم #3",
+          "2026-12-09T09:36:10Z [09:36:10] [aazz@5.com] جاري الاتصال بخادم تسجيل الدخول...",
+          "2026-12-09T09:36:10Z [09:36:10][INFO][game_client] [RosClient] تم استرجاع جلسة الحساب (aazz@5.com) من session_cache.json بنجاح."
+        ]
+      }
+    },
+    {
+      "email": "abraheem16160@gmail.com",
+      "castle_id": "sultan_abraheem16160_db97f9ca",
+      "in_database": true,
+      "owner_user_id": "RmA6ZfppemW0FO5dOkNsN7RtrRN2",
+      "castle_level": 14,
+      "kingdom_id": "703",
+      "game_uid": "32233000",
+      "created_at": "2026-11-30T11:49:23.741801+00:00",
+      "updated_at": "2026-12-09T15:14:47.737995+00:00",
+      "ban_details": {
+        "ban_detected_at_utc": "2026-12-09T13:39:32Z",
+        "seal_type": 2,
+        "seal_reason": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "status_message_db": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "all_ban_log_events": [
+          {
+            "ts_utc": "2026-12-09T13:39:32Z",
+            "line": "[13:39:32] [abraheem16160@gmail.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T13:39:32Z",
+            "line": "[13:39:32] [abraheem16160@gmail.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          },
+          {
+            "ts_utc": "2026-12-09T14:12:29Z",
+            "line": "[14:12:29] [abraheem16160@gmail.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T14:12:29Z",
+            "line": "[14:12:29] [abraheem16160@gmail.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          },
+          {
+            "ts_utc": "2026-12-09T15:14:47Z",
+            "line": "[15:14:47] [abraheem16160@gmail.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T15:14:47Z",
+            "line": "[15:14:47] [abraheem16160@gmail.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          }
+        ]
+      },
+      "network_and_proxy": {
+        "proxy_index": 7,
+        "proxy_ip": "136.0.170.243",
+        "proxy_port": 6246,
+        "subnet_24": "136.0.170.0/24",
+        "country_code": "DE",
+        "city_name": "Frankfurt",
+        "asn_name": "1&1 Versatel Gmbh",
+        "other_castles_same_ip_in_db": 47,
+        "other_castles_same_subnet_24_in_db": 47,
+        "proxy_switch_or_drain_events_in_logs": [],
+        "note": null
+      },
+      "device_fingerprint": {
+        "model": "V2338A",
+        "osVersion": "13",
+        "deviceId": "daea0edccb51ca9657356b66f3ab8930",
+        "deviceId_length": 32,
+        "deviceId_format": "32-char lowercase hex (MD5)",
+        "is_deviceId_unique_in_session_cache": true,
+        "duplicate_deviceId_emails": [],
+        "source": "sdk_passport",
+        "cached_at_utc": "2026-11-30T11:49:24.152870+00:00"
+      },
+      "runtime_config": {
+        "loop_interval_minutes": 40,
+        "enabled_tasks": [
+          "port",
+          "mail_rewards",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "building",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "pet",
+          "fountain",
+          "arena",
+          "daily_quest"
+        ],
+        "march_manager": {
+          "enabled": false,
+          "max_duration_minutes": 20,
+          "wait_interval_sec": null,
+          "subtasks_enabled": [],
+          "hunt_monsters": {
+            "enabled": false,
+            "monster_type": "normal",
+            "monster_level": 0,
+            "max_soldier_level_enabled": true,
+            "max_soldier_level": 10
+          },
+          "daily_hunt": {
+            "enabled": false
+          },
+          "gather_resources": {
+            "enabled": false,
+            "resource": "wood",
+            "level": 0
+          }
+        },
+        "observed_active_tasks_in_logs": [
+          "alliance",
+          "arena",
+          "building",
+          "city_harvest",
+          "daily_quest",
+          "imperial_mausoleum",
+          "mail_rewards",
+          "merchant_ship",
+          "pet",
+          "port",
+          "war_medal",
+          "wonder_merchant"
+        ],
+        "observed_march_subtasks_in_logs": []
+      },
+      "logs_stats_observed_window": {
+        "cycle_banners_count": 21,
+        "gate_login_connections_count": 18,
+        "daily_cycles": {
+          "2026-12-09": 21
+        },
+        "concurrent_login_404_count": 0,
+        "auth_504_or_refresh_count": 0,
+        "auth_406_multilogin_count": 0,
+        "reconnect_count": 0,
+        "server_error_codes": {},
+        "last_40_log_lines_before_ban": [
+          "2026-12-09T12:55:20Z [12:55:20] [abraheem16160@gmail.com] ⏭️ [research] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:20Z [12:55:20] [abraheem16160@gmail.com] ⏭️ [flower] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:22Z 👳 [abraheem16160] تاجر العجائب: مهمة التاجر العجيب مكتملة لليوم (10/10) ⏭️",
+          "2026-12-09T12:55:25Z 💎 [abraheem16160] دمج المواد: لا توجد مواد عتاد كافية في الحقيبة (يلزم 4 قطع على الأقل) لإتمام التجميع ⏭️",
+          "2026-12-09T12:55:25Z [12:55:25] [abraheem16160@gmail.com] ⏭️ [material_workshop] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:25Z [12:55:25] [abraheem16160@gmail.com] ⏭️ [forge_equipment] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:25Z [12:55:25] [abraheem16160@gmail.com] ⏭️ [cure_wounded] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:26Z [12:55:26] [abraheem16160@gmail.com] [alliance] 🏛️ بدء مهمة التحالف (التحالف ID: 4910721)",
+          "2026-12-09T12:55:26Z 🤝 [abraheem16160] مساعدة التحالف (1010/44) ✅",
+          "2026-12-09T12:55:26Z [12:55:26] [abraheem16160@gmail.com] [alliance] ℹ️ مساعدة التحالف: لا توجد طلبات مساعدة نشطة حالياً بالتحالف — تم التجاوز بأمان.",
+          "2026-12-09T12:55:26Z [12:55:26] [abraheem16160@gmail.com] [alliance] 📊 الرصيد المتاح للتبرع حالياً: 20 تبرع (شريط الانتظار المشغول: 0 دقيقة).",
+          "2026-12-09T12:55:26Z [12:55:26] [abraheem16160@gmail.com] [alliance] ℹ️ لا توجد تقنية مؤهلة للتبرع أو الموارد غير كافية — تم التجاوز بأمان (0-Network).",
+          "2026-12-09T12:55:26Z [12:55:26] [abraheem16160@gmail.com] [alliance] 📡 جلب بيانات كنز التحالف من السيرفر (CMD 2015/1)...",
+          "2026-12-09T12:55:27Z 💎 [abraheem16160] استعلام كنز التحالف (2015/1) ✅",
+          "2026-12-09T12:55:27Z [12:55:27] [abraheem16160@gmail.com] [alliance] 📣 إرسال طلب مساعدة التحالف لكنزك الخاص (صندوق #1028)...",
+          "2026-12-09T12:55:27Z 🤝 [abraheem16160] طلب مساعدة كنز التحالف (2015/4) ✅",
+          "2026-12-09T12:55:27Z [12:55:27] [abraheem16160@gmail.com] [alliance] ℹ️ كنز التحالف: الاستخراج المجاني قيد الانتظار (متبقي 10 دقيقة) — تم التجاوز لحماية الذهب.",
+          "2026-12-09T12:55:27Z [12:55:27] [abraheem16160@gmail.com] [alliance] ✅ [alliance] تم إنجاز: طلب مساعدة لكنز #1028",
+          "2026-12-09T12:55:27Z 🤝 [abraheem16160] شؤون التحالف: تم إنجاز: طلب مساعدة لكنز #1028 ✅",
+          "2026-12-09T12:55:30Z [12:55:30] [abraheem16160@gmail.com] [war_medal] ℹ️ غير متاحة (تتطلب قلعة مستوى 30 على الأقل، الحالي: Lv.14) — تم التجاوز بأمان.",
+          "2026-12-09T12:55:30Z 🎖️ [abraheem16160] ميدالية الحرب: تتطلب قلعة مستوى 30 (الحالي: 14) ⏭️",
+          "2026-12-09T12:55:30Z [12:55:30] [abraheem16160@gmail.com] ⏭️ [daily_train] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:31Z 🦅 [abraheem16160] الوحش الأليف: لا توجد جوائز مهارات جاهزة، و الإطعام مكتمل (2/2) ⏭️",
+          "2026-12-09T12:55:34Z 📌 [abraheem16160] fountain: مبنى نافورة الكنوز (114) غير مشيّد في القلعة بعد ⏭️",
+          "2026-12-09T12:55:34Z [12:55:34] [abraheem16160@gmail.com] ⏭️ [train] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:36Z [12:55:36] [abraheem16160@gmail.com] [arena] ℹ️ الحلبة غير متاحة (تتطلب قلعة مستوى 16 على الأقل، الحالي: Lv.14) — تم التجاوز بأمان (0-Network).",
+          "2026-12-09T12:55:36Z 🏟️ [abraheem16160] حلبة الفرسان: تتطلب قلعة مستوى 16 (الحالي: 14) ⏭️",
+          "2026-12-09T12:55:36Z [12:55:36] [abraheem16160@gmail.com] ⏭️ [hero_trial] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:36Z [12:55:36] [abraheem16160@gmail.com] ⏭️ [stamina] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:36Z [12:55:36] [abraheem16160@gmail.com] ⏭️ [command_hall] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:36Z [12:55:36] [abraheem16160@gmail.com] ⏭️ [march_manager] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:36Z [12:55:36] [abraheem16160@gmail.com] ⏭️ [skills] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T12:55:37Z ⚓ [abraheem16160] الميناء: سفينة الميناء لم تصل بعد (المتبقي: 1200 ثانية) ⏭️",
+          "2026-12-09T12:55:40Z 📋 [abraheem16160] المهام اليومية: لا توجد صناديق نشاط جاهزة (0-Network | 142/500) | لا توجد جوائز مهام تنمية جاهزة (0-Network) ✅",
+          "2026-12-09T12:55:40Z [12:55:40] [abraheem16160@gmail.com] ✓ [المهام] اكتملت الدورة بنجاح.",
+          "2026-12-09T12:55:40Z [12:55:40] [abraheem16160@gmail.com] 📊 [الذاكرة الحية] تم تحديث بيانات وموارد وصورة القلعة (lord7147636183 - Lv.14) في قاعدة البيانات.",
+          "2026-12-09T12:55:40Z [12:55:40] [abraheem16160@gmail.com] 😴 انتهت الدورة. الدورة التالية #91 في تمام الساعة [13:39:32] (بعد 43 دقيقة)...",
+          "2026-12-09T13:39:32Z 🔄 بدء الدورة رقم #91",
+          "2026-12-09T13:39:32Z [13:39:32] [abraheem16160@gmail.com] جاري الاتصال بخادم تسجيل الدخول...",
+          "2026-12-09T13:39:32Z [13:39:32][INFO][game_client] [RosClient] تم استرجاع جلسة الحساب (abraheem16160@gmail.com) من session_cache.json بنجاح."
+        ]
+      }
+    },
+    {
+      "email": "ebrahimelkholy985l@gmail.com",
+      "castle_id": "sultan_ebrahimelkholy985l_911be1b8",
+      "in_database": true,
+      "owner_user_id": "yJwk8ZaRzihTZqLTIGENrNu4uJ62",
+      "castle_level": 21,
+      "kingdom_id": "51",
+      "game_uid": "32035777",
+      "created_at": "2026-12-06T18:48:26.296660+00:00",
+      "updated_at": "2026-12-09T19:36:12.649210+00:00",
+      "ban_details": {
+        "ban_detected_at_utc": "2026-12-09T19:36:12Z",
+        "seal_type": 2,
+        "seal_reason": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "status_message_db": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "all_ban_log_events": [
+          {
+            "ts_utc": "2026-12-09T19:36:12Z",
+            "line": "[19:36:12] [ebrahimelkholy985l@gmail.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T19:36:12Z",
+            "line": "[19:36:12] [ebrahimelkholy985l@gmail.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          }
+        ]
+      },
+      "network_and_proxy": {
+        "proxy_index": 8,
+        "proxy_ip": "82.21.15.73",
+        "proxy_port": 6833,
+        "subnet_24": "82.21.15.0/24",
+        "country_code": "IT",
+        "city_name": "Milan",
+        "asn_name": "Telecom Italia Sparkle S.P.A.",
+        "other_castles_same_ip_in_db": 47,
+        "other_castles_same_subnet_24_in_db": 95,
+        "proxy_switch_or_drain_events_in_logs": [],
+        "note": null
+      },
+      "device_fingerprint": {
+        "model": "V2338A",
+        "osVersion": "13",
+        "deviceId": "d4971d3139a76402044f408b3acecb78",
+        "deviceId_length": 32,
+        "deviceId_format": "32-char lowercase hex (MD5)",
+        "is_deviceId_unique_in_session_cache": true,
+        "duplicate_deviceId_emails": [],
+        "source": "sdk_passport",
+        "cached_at_utc": "2026-12-06T18:48:26.664033+00:00"
+      },
+      "runtime_config": {
+        "loop_interval_minutes": 40,
+        "enabled_tasks": [
+          "port",
+          "mail_rewards",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "watermill",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "pet",
+          "fountain",
+          "train",
+          "arena",
+          "march_manager",
+          "daily_quest"
+        ],
+        "march_manager": {
+          "enabled": true,
+          "max_duration_minutes": 20,
+          "wait_interval_sec": null,
+          "subtasks_enabled": [
+            "hunt_monsters",
+            "gather_resources",
+            "gather_speed_buff"
+          ],
+          "hunt_monsters": {
+            "enabled": true,
+            "monster_type": "normal",
+            "monster_level": 2
+          },
+          "daily_hunt": {
+            "enabled": false
+          },
+          "gather_resources": {
+            "enabled": true,
+            "resource": "wood",
+            "level": 0
+          }
+        },
+        "observed_active_tasks_in_logs": [
+          "alliance",
+          "arena",
+          "city_harvest",
+          "daily_quest",
+          "fountain",
+          "imperial_mausoleum",
+          "mail_rewards",
+          "march_manager",
+          "material_synthesis",
+          "merchant_ship",
+          "pet",
+          "port",
+          "train",
+          "war_medal",
+          "watermill",
+          "wonder_merchant"
+        ],
+        "observed_march_subtasks_in_logs": [
+          "gather_resources",
+          "hunt_monsters"
+        ]
+      },
+      "logs_stats_observed_window": {
+        "cycle_banners_count": 24,
+        "gate_login_connections_count": 23,
+        "daily_cycles": {
+          "2026-12-09": 24
+        },
+        "concurrent_login_404_count": 0,
+        "auth_504_or_refresh_count": 0,
+        "auth_406_multilogin_count": 0,
+        "reconnect_count": 0,
+        "server_error_codes": {},
+        "last_40_log_lines_before_ban": [
+          "2026-12-09T18:47:33Z [18:47:33] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 2 في (632, 801) | المسافة: 15.0",
+          "2026-12-09T18:47:33Z [18:47:33] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 263 جندي [فرسان: 263] (أبطال: [1709, 1712, 1711, 1704, 1706]) نحو الوحوش العادية مستوى 2 في (632, 801) | نسبة القوة: 2.00×",
+          "2026-12-09T18:47:34Z 🏇 [ebrahimelkholy985l] إرسال مسير (1007/2) ✅",
+          "2026-12-09T18:47:36Z [18:47:36] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #1 نحو (632, 801).",
+          "2026-12-09T18:47:37Z [18:47:37] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (623, 813) | المملكة: 51 | المستوى المطلوب: 2 (المتاح للقتل حتى: 5)",
+          "2026-12-09T18:47:38Z 📡 [ebrahimelkholy985l] أمر سيرفر (2083/1) ✅",
+          "2026-12-09T18:47:39Z [18:47:39] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 2 في (612, 798) | المسافة: 18.6",
+          "2026-12-09T18:47:39Z [18:47:39] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 263 جندي [فرسان: 263] (أبطال: [1702]) نحو الوحوش العادية مستوى 2 في (612, 798) | نسبة القوة: 2.00×",
+          "2026-12-09T18:47:40Z 🏇 [ebrahimelkholy985l] إرسال مسير (1007/2) ✅",
+          "2026-12-09T18:47:42Z [18:47:42] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #2 نحو (612, 798).",
+          "2026-12-09T18:47:43Z [18:47:43] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ⏳ [صيد الوحوش] نفدت الفيالق الشاغرة — يوجد 2 فيلق وحوش بالخارج؛ انتظار حتى عودة الفيلق (بحد أقصى 120ث | المتبقي من المهلة: 00:19:48).",
+          "2026-12-09T18:49:04Z [18:49:04] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (623, 813) | المملكة: 51 | المستوى المطلوب: 2 (المتاح للقتل حتى: 5)",
+          "2026-12-09T18:49:05Z 📡 [ebrahimelkholy985l] أمر سيرفر (2083/1) ✅",
+          "2026-12-09T18:49:05Z [18:49:05] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 2 في (638, 829) | المسافة: 21.9",
+          "2026-12-09T18:49:06Z [18:49:06] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 263 جندي [فرسان: 263] (أبطال: [1709, 1712, 1711, 1704, 1706]) نحو الوحوش العادية مستوى 2 في (638, 829) | نسبة القوة: 2.00×",
+          "2026-12-09T18:49:07Z 🏇 [ebrahimelkholy985l] إرسال مسير (1007/2) ✅",
+          "2026-12-09T18:49:09Z [18:49:09] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #3 نحو (638, 829).",
+          "2026-12-09T18:49:10Z [18:49:10] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ⏳ [صيد الوحوش] نفدت الفيالق الشاغرة — يوجد 2 فيلق وحوش بالخارج؛ انتظار حتى عودة الفيلق (بحد أقصى 120ث | المتبقي من المهلة: 00:18:21).",
+          "2026-12-09T18:49:34Z [18:49:34] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 📍 [بحث الوحوش العادية] موقع القلعة الفعلي: (623, 813) | المملكة: 51 | المستوى المطلوب: 2 (المتاح للقتل حتى: 5)",
+          "2026-12-09T18:49:35Z 📡 [ebrahimelkholy985l] أمر سيرفر (2083/1) ✅",
+          "2026-12-09T18:49:36Z [18:49:36] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [بحث الوحوش العادية] تم اختيار هدف مستوى 2 في (646, 820) | المسافة: 24.0",
+          "2026-12-09T18:49:36Z [18:49:36] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 🚀 [صيد الوحوش] إرسال 263 جندي [فرسان: 263] (أبطال: [1702]) نحو الوحوش العادية مستوى 2 في (646, 820) | نسبة القوة: 2.00×",
+          "2026-12-09T18:49:37Z 🏇 [ebrahimelkholy985l] إرسال مسير (1007/2) ✅",
+          "2026-12-09T18:49:39Z [18:49:39] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] ✅ [صيد الوحوش] انطلق الفيلق #4 نحو (646, 820).",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] [march_manager] [hunt_monsters] 🏁 [صيد الوحوش] تم إرسال 4 فيلق لصيد الوحوش العادية. (انخفضت طاقة اللورد (5) عن الحد الأدنى (10) — إيقاف الصيد.)",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] [march_manager] ✅ [MarchManager -> الوحوش (المود العادي)] تم إرسال 4 فيلق لصيد الوحوش العادية. (انخفضت طاقة اللورد (5) عن الحد الأدنى (10) — إيقاف الصيد.)",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] [march_manager] ✅ [MarchManager -> gather_speed_buff] لا توجد أي مكافأة سرعة جمع متوفرة في الحقيبة (الصغيرة 400101 / الكبيرة 400102 / السوبر 402401).",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] [march_manager] ▶️ [MarchManager] تشغيل الأولوية [جمع الموارد (العادي)] (المتبقي من الـ 20د: 00:17:51 | الفيالق الشاغرة: 0)...",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] [march_manager] ⏭️ [MarchManager -> جمع الموارد (العادي)] لا توجد خانات فيالق شاغرة حالياً.",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] [march_manager] 🏁 [MarchManager] اكتملت دورة مدير المسيرات (نُفّذ: 2 | نجح: 1 | الزمن: 128.9ث / 20د).",
+          "2026-12-09T18:49:40Z ⚔️ [ebrahimelkholy985l] مدير المسيرات: اكتملت دورة مدير المسيرات (نُفّذ: 2 | نجح: 1 | الزمن: 128.9ث / 20د). ✅",
+          "2026-12-09T18:49:40Z [18:49:40] [ebrahimelkholy985l@gmail.com] ⏭️ [skills] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T18:49:42Z ⚓ [ebrahimelkholy985l] الميناء: سفينة الميناء لم تصل بعد (المتبقي: 3600 ثانية) ⏭️",
+          "2026-12-09T18:49:44Z 📋 [ebrahimelkholy985l] المهام اليومية: لا توجد صناديق نشاط جاهزة (0-Network | 264/500) | لا توجد جوائز مهام تنمية جاهزة (0-Network) ✅",
+          "2026-12-09T18:49:44Z [18:49:44] [ebrahimelkholy985l@gmail.com] ✓ [المهام] اكتملت الدورة بنجاح.",
+          "2026-12-09T18:49:44Z [18:49:44] [ebrahimelkholy985l@gmail.com] 📊 [الذاكرة الحية] تم تحديث بيانات وموارد وصورة القلعة (lord7147833406 - Lv.21) في قاعدة البيانات.",
+          "2026-12-09T18:49:44Z [18:49:44] [ebrahimelkholy985l@gmail.com] 😴 انتهت الدورة. الدورة التالية #90 في تمام الساعة [19:36:12] (بعد 46 دقيقة)...",
+          "2026-12-09T19:36:12Z 🔄 بدء الدورة رقم #90",
+          "2026-12-09T19:36:12Z [19:36:12] [ebrahimelkholy985l@gmail.com] جاري الاتصال بخادم تسجيل الدخول...",
+          "2026-12-09T19:36:12Z [19:36:12][INFO][game_client] [RosClient] تم استرجاع جلسة الحساب (ebrahimelkholy985l@gmail.com) من session_cache.json بنجاح."
+        ]
+      }
+    },
+    {
+      "email": "momomf1234@gmail.com",
+      "castle_id": "sultan_momomf1234_74f60f32",
+      "in_database": true,
+      "owner_user_id": "zYw2InmJibTxFN21ODW5lTOYIsn2",
+      "castle_level": 13,
+      "kingdom_id": "702",
+      "game_uid": "32225823",
+      "created_at": "2026-12-01T13:53:20.550047+00:00",
+      "updated_at": "2026-12-09T19:22:42.569212+00:00",
+      "ban_details": {
+        "ban_detected_at_utc": "2026-12-09T19:22:42Z",
+        "seal_type": 2,
+        "seal_reason": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "status_message_db": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)",
+        "all_ban_log_events": [
+          {
+            "ts_utc": "2026-12-09T19:22:42Z",
+            "line": "[19:22:42] [momomf1234@gmail.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+          },
+          {
+            "ts_utc": "2026-12-09T19:22:42Z",
+            "line": "[19:22:42] [momomf1234@gmail.com] 🛑 الحساب محظور نهائياً من اللعبة — إيقاف تشغيل البوت فوراً وبدون أي محاولات إعادة اتصال."
+          }
+        ]
+      },
+      "network_and_proxy": {
+        "proxy_index": 8,
+        "proxy_ip": "82.21.15.73",
+        "proxy_port": 6833,
+        "subnet_24": "82.21.15.0/24",
+        "country_code": "IT",
+        "city_name": "Milan",
+        "asn_name": "Telecom Italia Sparkle S.P.A.",
+        "other_castles_same_ip_in_db": 47,
+        "other_castles_same_subnet_24_in_db": 95,
+        "proxy_switch_or_drain_events_in_logs": [],
+        "note": null
+      },
+      "device_fingerprint": {
+        "model": "V2338A",
+        "osVersion": "13",
+        "deviceId": "8ac079a344de76ba4da429e37cbe38fe",
+        "deviceId_length": 32,
+        "deviceId_format": "32-char lowercase hex (MD5)",
+        "is_deviceId_unique_in_session_cache": true,
+        "duplicate_deviceId_emails": [],
+        "source": "sdk_passport",
+        "cached_at_utc": "2026-12-01T13:53:28.126515+00:00"
+      },
+      "runtime_config": {
+        "loop_interval_minutes": 40,
+        "enabled_tasks": [
+          "port",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "pet",
+          "fountain",
+          "train",
+          "arena",
+          "march_manager",
+          "daily_quest"
+        ],
+        "march_manager": {
+          "enabled": true,
+          "max_duration_minutes": 20,
+          "wait_interval_sec": null,
+          "subtasks_enabled": [
+            "gather_resources"
+          ],
+          "hunt_monsters": {
+            "enabled": false,
+            "monster_type": "normal",
+            "monster_level": 0
+          },
+          "daily_hunt": {
+            "enabled": false
+          },
+          "gather_resources": {
+            "enabled": true,
+            "resource": "wood",
+            "level": 3
+          }
+        },
+        "observed_active_tasks_in_logs": [
+          "alliance",
+          "arena",
+          "city_harvest",
+          "daily_quest",
+          "fountain",
+          "imperial_mausoleum",
+          "mail_rewards",
+          "march_manager",
+          "material_synthesis",
+          "merchant_ship",
+          "pet",
+          "port",
+          "train",
+          "war_medal",
+          "wonder_merchant"
+        ],
+        "observed_march_subtasks_in_logs": [
+          "gather_resources"
+        ]
+      },
+      "logs_stats_observed_window": {
+        "cycle_banners_count": 26,
+        "gate_login_connections_count": 25,
+        "daily_cycles": {
+          "2026-12-09": 26
+        },
+        "concurrent_login_404_count": 0,
+        "auth_504_or_refresh_count": 0,
+        "auth_406_multilogin_count": 0,
+        "reconnect_count": 0,
+        "server_error_codes": {},
+        "last_40_log_lines_before_ban": [
+          "2026-12-09T18:34:30Z ⚔️ [momomf1234] تدريب الجنود (1005/2) ✅",
+          "2026-12-09T18:34:30Z [18:34:30] [momomf1234@gmail.com] [train] ✅ تم بدء تدريب 275 وحدة من 🛡️ [المشاة] (مستوى 1) بنجاح! 🎉",
+          "2026-12-09T18:34:31Z [18:34:31] [momomf1234@gmail.com] [train] 🚀 بدء تدريب 🐎 [الخيالة] (مستوى 1 | armyid=501) | المستهدف: 275 وحدة...",
+          "2026-12-09T18:34:32Z ⚔️ [momomf1234] تدريب الجنود (1005/2) ✅",
+          "2026-12-09T18:34:32Z [18:34:32] [momomf1234@gmail.com] [train] ✅ تم بدء تدريب 275 وحدة من 🐎 [الخيالة] (مستوى 1) بنجاح! 🎉",
+          "2026-12-09T18:34:34Z [18:34:34] [momomf1234@gmail.com] [train] 🚀 بدء تدريب 🏹 [الرماة] (مستوى 1 | armyid=601) | المستهدف: 275 وحدة...",
+          "2026-12-09T18:34:35Z ⚔️ [momomf1234] تدريب الجنود (1005/2) ✅",
+          "2026-12-09T18:34:35Z [18:34:35] [momomf1234@gmail.com] [train] ✅ تم بدء تدريب 275 وحدة من 🏹 [الرماة] (مستوى 1) بنجاح! 🎉",
+          "2026-12-09T18:34:36Z [18:34:36] [momomf1234@gmail.com] [train] 🚀 بدء تدريب 🚜 [العربات] (مستوى 2 | armyid=702) | المستهدف: 275 وحدة...",
+          "2026-12-09T18:34:38Z ⚔️ [momomf1234] تدريب الجنود (1005/2) ✅",
+          "2026-12-09T18:34:38Z [18:34:38] [momomf1234@gmail.com] [train] ✅ تم بدء تدريب 275 وحدة من 🚜 [العربات] (مستوى 2) بنجاح! 🎉",
+          "2026-12-09T18:34:40Z [18:34:40] [momomf1234@gmail.com] [train] 🏁 تم جمع القوات من 4 مبنى | تم تدريب 4 أنواع قوات جديدة",
+          "2026-12-09T18:34:40Z ⚔️ [momomf1234] تدريب الجنود: تم جمع القوات من 4 مبنى | تم تدريب 4 أنواع قوات جديدة ✅",
+          "2026-12-09T18:34:41Z [18:34:41] [momomf1234@gmail.com] [arena] ℹ️ الحلبة غير متاحة (تتطلب قلعة مستوى 16 على الأقل، الحالي: Lv.13) — تم التجاوز بأمان (0-Network).",
+          "2026-12-09T18:34:41Z 🏟️ [momomf1234] حلبة الفرسان: تتطلب قلعة مستوى 16 (الحالي: 13) ⏭️",
+          "2026-12-09T18:34:41Z [18:34:41] [momomf1234@gmail.com] ⏭️ [hero_trial] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T18:34:41Z [18:34:41] [momomf1234@gmail.com] ⏭️ [stamina] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T18:34:41Z [18:34:41] [momomf1234@gmail.com] ⏭️ [command_hall] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T18:34:44Z [18:34:44] [momomf1234@gmail.com] [march_manager] ⚔️ [MarchManager] بدء دورة مدير المسيرات والفيالق (الميزانية الكلية: 20 دقيقة | سعة الفيالق: 2 | نشطة بالخارج: 1 | شاغرة حالياً: 1).",
+          "2026-12-09T18:34:44Z [18:34:44] [momomf1234@gmail.com] [march_manager] ▶️ [MarchManager] تشغيل الأولوية [جمع الموارد (العادي)] (المتبقي من الـ 20د: 00:20:00 | الفيالق الشاغرة: 1)...",
+          "2026-12-09T18:34:44Z [18:34:44] [momomf1234@gmail.com] [march_manager] [gather_resources] ⛏️ [جمع الموارد - مورد محدد] المورد: wood (مستوى 3) | الفيالق الشاغرة: 1 | أقصى مسافة: 120",
+          "2026-12-09T18:34:44Z [18:34:44] [momomf1234@gmail.com] [march_manager] [gather_resources] 📍 [بحث الموارد] موقع القلعة الفعلي: (265, 915) | المملكة: 702",
+          "2026-12-09T18:34:47Z 📡 [momomf1234] أمر سيرفر (2083/2) ✅",
+          "2026-12-09T18:34:49Z 📡 [momomf1234] أمر سيرفر (1006/15) ✅",
+          "2026-12-09T18:34:50Z [18:34:50] [momomf1234@gmail.com] [march_manager] [gather_resources] ✅ [بحث الموارد] تم اختيار wood مستوى 3 في (254, 911) | المسافة: 11.7 | المتبقي: 75,000/75,000 (100.0%)",
+          "2026-12-09T18:34:50Z [18:34:50] [momomf1234@gmail.com] [march_manager] [gather_resources] 🚀 [إرسال جمع] إرسال 3,512 جندي (أبطال: []) نحو wood مستوى 3 في (254, 911) | تغطية: 100.0%",
+          "2026-12-09T18:34:51Z 🏇 [momomf1234] إرسال مسير (1007/2) ✅",
+          "2026-12-09T18:34:53Z [18:34:53] [momomf1234@gmail.com] [march_manager] [gather_resources] ✅ [إرسال جمع] انطلق الفيلق نحو (254, 911) | الزمن الكلي المتوقع: 01:27:21 [local_queues] (ذهاب: 175ث | جمع: 4891ث | إياب: 175ث)",
+          "2026-12-09T18:34:53Z [18:34:53] [momomf1234@gmail.com] [march_manager] ✅ [MarchManager -> جمع الموارد (العادي)] تم إرسال 1 فيلق لجمع (wood) بنجاح.",
+          "2026-12-09T18:34:53Z [18:34:53] [momomf1234@gmail.com] [march_manager] 🏁 [MarchManager] اكتملت دورة مدير المسيرات (نُفّذ: 1 | نجح: 1 | الزمن: 8.8ث / 20د).",
+          "2026-12-09T18:34:53Z ⚔️ [momomf1234] مدير المسيرات: اكتملت دورة مدير المسيرات (نُفّذ: 1 | نجح: 1 | الزمن: 8.8ث / 20د). ✅",
+          "2026-12-09T18:34:53Z [18:34:53] [momomf1234@gmail.com] ⏭️ [skills] تم التخطي (معطلة وفق رغبة المستخدم في الإعدادات).",
+          "2026-12-09T18:34:55Z ⚓ [momomf1234] الميناء: سفينة الميناء لم تصل بعد (المتبقي: 1119 ثانية) ⏭️",
+          "2026-12-09T18:34:58Z 📋 [momomf1234] المهام اليومية: لا توجد صناديق نشاط جاهزة (0-Network | 250/500) | لا توجد جوائز مهام تنمية جاهزة (0-Network) ✅",
+          "2026-12-09T18:34:58Z [18:34:58] [momomf1234@gmail.com] ✓ [المهام] اكتملت الدورة بنجاح.",
+          "2026-12-09T18:34:58Z [18:34:58] [momomf1234@gmail.com] 📊 [الذاكرة الحية] تم تحديث بيانات وموارد وصورة القلعة (مليار 1 - Lv.13) في قاعدة البيانات.",
+          "2026-12-09T18:34:58Z [18:34:58] [momomf1234@gmail.com] 😴 انتهت الدورة. الدورة التالية #98 في تمام الساعة [19:22:42] (بعد 47 دقيقة)...",
+          "2026-12-09T19:22:42Z 🔄 بدء الدورة رقم #98",
+          "2026-12-09T19:22:42Z [19:22:42] [momomf1234@gmail.com] جاري الاتصال بخادم تسجيل الدخول...",
+          "2026-12-09T19:22:42Z [19:22:42][INFO][game_client] [RosClient] تم استرجاع جلسة الحساب (momomf1234@gmail.com) من session_cache.json بنجاح."
+        ]
+      }
+    }
+  ],
+  "healthy_baseline": {
+    "total_healthy_active_castles": 233,
+    "selection_criteria": "In database, is_active=True, state NOT IN (sealed, error, pending, rejected, banned), conn_state NOT IN (sealed, error, banned)",
+    "task_enabled_comparison": {
+      "port": {
+        "healthy_enabled_count": 211,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 90.56,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "mail_rewards": {
+        "healthy_enabled_count": 185,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 79.4,
+        "banned_in_db_enabled_count": 2,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 66.67
+      },
+      "merchant_ship": {
+        "healthy_enabled_count": 211,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 90.56,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "imperial_mausoleum": {
+        "healthy_enabled_count": 214,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 91.85,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "city_harvest": {
+        "healthy_enabled_count": 211,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 90.56,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "watermill": {
+        "healthy_enabled_count": 42,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 18.03,
+        "banned_in_db_enabled_count": 1,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 33.33
+      },
+      "shield": {
+        "healthy_enabled_count": 21,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 9.01,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "building": {
+        "healthy_enabled_count": 54,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 23.18,
+        "banned_in_db_enabled_count": 1,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 33.33
+      },
+      "research": {
+        "healthy_enabled_count": 20,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 8.58,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "flower": {
+        "healthy_enabled_count": 51,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 21.89,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "wonder_merchant": {
+        "healthy_enabled_count": 184,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 78.97,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "material_synthesis": {
+        "healthy_enabled_count": 182,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 78.11,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "material_workshop": {
+        "healthy_enabled_count": 44,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 18.88,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "forge_equipment": {
+        "healthy_enabled_count": 135,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 57.94,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "cure_wounded": {
+        "healthy_enabled_count": 160,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 68.67,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "alliance": {
+        "healthy_enabled_count": 206,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 88.41,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "war_medal": {
+        "healthy_enabled_count": 214,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 91.85,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "daily_train": {
+        "healthy_enabled_count": 155,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 66.52,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "pet": {
+        "healthy_enabled_count": 222,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 95.28,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "fountain": {
+        "healthy_enabled_count": 224,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 96.14,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "train": {
+        "healthy_enabled_count": 56,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 24.03,
+        "banned_in_db_enabled_count": 2,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 66.67
+      },
+      "arena": {
+        "healthy_enabled_count": 184,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 78.97,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "hero_trial": {
+        "healthy_enabled_count": 166,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 71.24,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "stamina": {
+        "healthy_enabled_count": 48,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 20.6,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "command_hall": {
+        "healthy_enabled_count": 166,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 71.24,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager": {
+        "healthy_enabled_count": 191,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 81.97,
+        "banned_in_db_enabled_count": 2,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 66.67
+      },
+      "skills": {
+        "healthy_enabled_count": 41,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 17.6,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "daily_quest": {
+        "healthy_enabled_count": 233,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 100.0,
+        "banned_in_db_enabled_count": 3,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 100.0
+      },
+      "caravan": {
+        "healthy_enabled_count": 0,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 0.0,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager.hunt_monsters": {
+        "healthy_enabled_count": 54,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 23.18,
+        "banned_in_db_enabled_count": 1,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 33.33
+      },
+      "march_manager.daily_hunt": {
+        "healthy_enabled_count": 156,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 66.95,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager.gather_resources": {
+        "healthy_enabled_count": 155,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 66.52,
+        "banned_in_db_enabled_count": 2,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 66.67
+      },
+      "march_manager.daily_gather": {
+        "healthy_enabled_count": 162,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 69.53,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager.explore_ruins": {
+        "healthy_enabled_count": 110,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 47.21,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager.treasure_escort": {
+        "healthy_enabled_count": 119,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 51.07,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager.resource_help": {
+        "healthy_enabled_count": 1,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 0.43,
+        "banned_in_db_enabled_count": 0,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 0.0
+      },
+      "march_manager.gather_speed_buff": {
+        "healthy_enabled_count": 51,
+        "healthy_total": 233,
+        "healthy_enabled_pct": 21.89,
+        "banned_in_db_enabled_count": 1,
+        "banned_in_db_total": 3,
+        "banned_in_db_enabled_pct": 33.33
+      }
+    },
+    "distributions": {
+      "proxy_subnet_24": {
+        "healthy": {
+          "82.21.15.0/24": 91,
+          "46.203.20.0/24": 48,
+          "136.0.170.0/24": 47,
+          "166.0.42.0/24": 47
+        },
+        "banned": {
+          "82.21.15.0/24": 2,
+          "unknown_deleted_from_db": 2,
+          "136.0.170.0/24": 1
+        }
+      },
+      "proxy_ip": {
+        "healthy": {
+          "46.203.20.115": 48,
+          "136.0.170.243": 47,
+          "166.0.42.96": 47,
+          "82.21.15.89": 46,
+          "82.21.15.73": 45
+        },
+        "banned": {
+          "82.21.15.73": 2,
+          "unknown_deleted_from_db": 2,
+          "136.0.170.243": 1
+        }
+      },
+      "kingdom_id": {
+        "healthy": {
+          "390": 90,
+          "676": 25,
+          "555": 21,
+          "362": 12,
+          "441": 12,
+          "667": 10,
+          "422": 7,
+          "538": 6,
+          "156": 4,
+          "337": 4,
+          "150": 3,
+          "392": 3,
+          "264": 2,
+          "452": 2,
+          "556": 2,
+          "564": 2,
+          "588": 2,
+          "Revenge of Sultans": 2,
+          "13": 1,
+          "194": 1,
+          "210": 1,
+          "22": 1,
+          "233": 1,
+          "293": 1,
+          "298": 1,
+          "374": 1,
+          "420": 1,
+          "447": 1,
+          "461": 1,
+          "462": 1,
+          "470": 1,
+          "479": 1,
+          "530": 1,
+          "536": 1,
+          "614": 1,
+          "641": 1,
+          "648": 1,
+          "685": 1,
+          "693": 1,
+          "698": 1,
+          "700": 1,
+          "703": 1
+        },
+        "banned": {
+          "703": 3,
+          "51": 1,
+          "702": 1
+        }
+      },
+      "loop_interval_minutes": {
+        "healthy": {
+          "30": 108,
+          "40": 96,
+          "180": 29
+        },
+        "banned": {
+          "40": 3,
+          "unknown_deleted_from_db": 2
+        }
+      },
+      "device_model_os": {
+        "healthy": {
+          "23049PCD8G / Android 13": 22,
+          "Pixel 7 Pro / Android 13": 18,
+          "SM-A546E / Android 13": 18,
+          "V2227A / Android 13": 18,
+          "2201116SG / Android 12": 17,
+          "M2102J20SG / Android 11": 17,
+          "SM-G998B / Android 12": 16,
+          "SM-S918B / Android 13": 15,
+          "2210132G / Android 13": 14,
+          "CPH2305 / Android 12": 14,
+          "RMX3301 / Android 12": 14,
+          "ALT-NX1 / Android 13": 13,
+          "CPH2449 / Android 13": 13,
+          "SM-A736B / Android 12": 13,
+          "V2338A / Android 13": 10,
+          "unknown / Android ?": 1
+        },
+        "banned": {
+          "V2338A / Android 13": 3,
+          "CPH2449 / Android 13": 1,
+          "M2102J20SG / Android 11": 1
+        }
+      }
+    },
+    "log_anomalies_comparison_observed_window": {
+      "banned_castles": {
+        "castle_count": 5,
+        "totals": {
+          "cycles": 92,
+          "gate_logins": 85,
+          "concurrent_404": 0,
+          "auth_504_refresh": 0,
+          "auth_406_multilogin": 0,
+          "proxy_switch_or_drain_events": 0,
+          "proxy_all_events_including_bind_delete": 2,
+          "reconnects": 0,
+          "server_errors_total": 0,
+          "server_errors_by_code": {}
+        },
+        "averages_per_castle": {
+          "cycles": 18.4,
+          "gate_logins": 17.0,
+          "concurrent_404": 0.0,
+          "auth_504_refresh": 0.0,
+          "auth_406_multilogin": 0.0,
+          "proxy_switch_or_drain_events": 0.0,
+          "proxy_all_events_including_bind_delete": 0.4,
+          "reconnects": 0.0,
+          "server_errors_total": 0.0
+        }
+      },
+      "healthy_active_castles": {
+        "castle_count": 233,
+        "totals": {
+          "cycles": 5541,
+          "gate_logins": 5540,
+          "concurrent_404": 53,
+          "auth_504_refresh": 0,
+          "auth_406_multilogin": 0,
+          "proxy_switch_or_drain_events": 0,
+          "proxy_all_events_including_bind_delete": 28,
+          "reconnects": 15,
+          "server_errors_total": 1438,
+          "server_errors_by_code": {
+            "8004": 971,
+            "8035": 376,
+            "8037": 60,
+            "14": 16,
+            "8002": 12,
+            "620011": 2,
+            "853008": 1
+          }
+        },
+        "averages_per_castle": {
+          "cycles": 23.781,
+          "gate_logins": 23.777,
+          "concurrent_404": 0.227,
+          "auth_504_refresh": 0.0,
+          "auth_406_multilogin": 0.0,
+          "proxy_switch_or_drain_events": 0.0,
+          "proxy_all_events_including_bind_delete": 0.12,
+          "reconnects": 0.064,
+          "server_errors_total": 6.172
+        }
+      }
+    }
+  }
+}

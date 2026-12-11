@@ -472,7 +472,7 @@ DEFAULT_NEW_CASTLE_CONFIG: Dict[str, Any] = {
         "daily_gather": {"enabled": False},
         "explore_ruins": {"enabled": False, "explore_time": 14400, "formation": 1},
         "resource_help": {"enabled": False, "target_x": None, "target_y": None, "resources": "food,wood,iron"},
-        "hunt_monsters": {"enabled": False, "monster_type": "normal", "monster_level": 0, "max_soldier_level_enabled": False, "max_soldier_level": 10},
+        "hunt_monsters": {"enabled": False, "monster_type": "normal", "monster_level": 0, "max_soldier_level_enabled": False, "max_soldier_level": 10, "min_soldier_level": 1, "fixed_soldiers_enabled": False, "fixed_soldiers_count": 100000},
         "gather_resources": {"enabled": False, "resource": "wood", "level": 0},
     },
 }

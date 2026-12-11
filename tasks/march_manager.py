@@ -2472,6 +2472,7 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         max_win_ratio: Optional[float] = 3.0,
         prefer_cavalry: Optional[bool] = None,
         max_soldier_level: Optional[int] = None,
+        min_soldier_level: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         تشكيل الفيلق القتالي المناسب (أبطال + جنود) لقتل هدف محدد بشكل مؤكد (0-Network).
@@ -2544,10 +2545,25 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                 if int(s.get("level") or 1) <= max_slv
             ]
 
+        # الحد الأدنى لمستوى الوحدات (اختياري): استبعاد الوحدات الأضعف من الحد
+        min_slv: Optional[int] = None
+        if min_soldier_level is not None:
+            try:
+                v_min = int(min_soldier_level)
+                if 1 <= v_min <= 14:
+                    min_slv = v_min
+            except (TypeError, ValueError):
+                min_slv = None
+        if min_slv is not None and soldiers_now:
+            soldiers_now = [
+                s for s in soldiers_now
+                if int(s.get("level") or 1) >= min_slv
+            ]
+
         if not soldiers_now:
             reason_msg = (
-                f"لا يوجد جنود متاحون بمستوى ≤ T{max_slv} في القلعة حالياً."
-                if max_slv is not None
+                f"لا يوجد جنود متاحون ضمن نطاق مستوى الوحدات المحدد في القلعة حالياً."
+                if (max_slv is not None or min_slv is not None)
                 else "لا يوجد جنود متاحون في القلعة حالياً."
             )
             return {
@@ -2784,6 +2800,243 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         h, rem = divmod(sec, 3600)
         m, s = divmod(rem, 60)
         return f"{h:02d}:{m:02d}:{s:02d}"
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # تشكيلة العدد الثابت من الجنود (خاصية «عدد الجنود المحدد» في مهمة الوحوش)
+    # ══════════════════════════════════════════════════════════════════════════
+
+    def build_fixed_soldiers_formation(
+        self,
+        target_count: int,
+        target_type: str = "monster",
+        level: int = 1,
+        combat_buff_factor: float = 1.0,
+        exclude_defend_heroes: bool = False,
+        max_soldier_level: Optional[int] = None,
+        min_soldier_level: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        تشكيل فيلق بعدد جنود محدد من المالك دون أي فحص لضمان القتل (0-Network).
+
+        المدخلات:
+          - target_count: العدد المطلوب من الجنود.
+          - target_type/level: لفحص فتح مستوى الوحش وحساب نسبة القوة للعرض فقط.
+          - max_soldier_level: سقف مستوى الوحدات (T1..T14) إن كان مفعلاً.
+        القاعدة: العدد الفعلي = min(العدد المطلوب، سعة الفيلق الحية).
+        الاختيار: الفرسان أولاً ثم بقية الفروع من الأعلى مستوى للأدنى حتى يكتمل العدد.
+        المخرجات: نفس بنية build_combat_army_formation عند النجاح؛ وعند نقص الجنود المتاحين
+        عن العدد الفعلي يعيد INSUFFICIENT_SOLDIERS (تنتظر مهمة الوحوش عودة الفيالق).
+        """
+        t_norm = (target_type or "monster").strip().lower()
+        req_level = int(level)
+        buff_mul = max(0.1, float(combat_buff_factor))
+        wanted = max(1, int(target_count))
+
+        # 1) التحقق من فتح مستوى الوحش (نفس منطق التشكيلة القتالية)
+        max_unlocked: Optional[int] = None
+        try:
+            if t_norm in ("monster", "normal", "normal_monster"):
+                if hasattr(self, "get_max_can_kill_monster_level"):
+                    max_unlocked = int(self.get_max_can_kill_monster_level())
+            elif t_norm in ("nebula", "nebula_monster", "cloud", "unified", "unified_monster"):
+                if hasattr(self, "get_unified_monster_unlock_info"):
+                    max_unlocked = int(self.get_unified_monster_unlock_info(allow_nebula=True)["max_allowed_level"])
+        except Exception:
+            max_unlocked = None
+        if max_unlocked is not None and req_level > max_unlocked:
+            return {
+                "ok": False,
+                "can_kill": False,
+                "error_code": "TARGET_LEVEL_LOCKED",
+                "reason": f"مستوى الوحش المطلوب ({req_level}) غير مفتوح بعد؛ أعلى مستوى مفتوح هو {max_unlocked}.",
+                "requested_level": req_level,
+                "max_unlocked_level": max_unlocked,
+                "recommended_max_level": max_unlocked,
+            }
+
+        # 2) الجنود المتاحون (مع سقف مستوى الوحدات إن طُلب)
+        soldiers_now = self.get_available_soldiers()
+        max_slv: Optional[int] = None
+        if max_soldier_level is not None:
+            try:
+                v_slv = int(max_soldier_level)
+                if 1 <= v_slv <= 14:
+                    max_slv = v_slv
+            except (TypeError, ValueError):
+                max_slv = None
+        if max_slv is not None and soldiers_now:
+            soldiers_now = [s for s in soldiers_now if int(s.get("level") or 1) <= max_slv]
+        min_slv: Optional[int] = None
+        if min_soldier_level is not None:
+            try:
+                v_min = int(min_soldier_level)
+                if 1 <= v_min <= 14:
+                    min_slv = v_min
+            except (TypeError, ValueError):
+                min_slv = None
+        if min_slv is not None and soldiers_now:
+            soldiers_now = [s for s in soldiers_now if int(s.get("level") or 1) >= min_slv]
+        if not soldiers_now:
+            return {
+                "ok": False,
+                "can_kill": False,
+                "error_code": "NO_AVAILABLE_SOLDIERS",
+                "reason": (
+                    "لا يوجد جنود متاحون ضمن نطاق مستوى الوحدات المحدد في القلعة حالياً."
+                    if (max_slv is not None or min_slv is not None)
+                    else "لا يوجد جنود متاحون في القلعة حالياً."
+                ),
+                "recommended_max_level": 0,
+            }
+
+        # 3) أقوى الأبطال المتاحين (حتى get_max_battle_hero_num)
+        heroes_now = self.get_available_heroes(exclude_defend=exclude_defend_heroes)
+        max_heroes = 5
+        if hasattr(self, "get_max_battle_hero_num"):
+            try:
+                max_heroes = max(1, int(self.get_max_battle_hero_num()))
+            except Exception:
+                max_heroes = 5
+
+        def _hero_power(h_entry: Dict[str, Any]) -> int:
+            if "power" in h_entry and h_entry["power"] is not None:
+                return int(h_entry["power"])
+            hid_v = int(h_entry.get("hero_id") or h_entry.get("heroID") or h_entry.get("id") or 0)
+            raw_v = h_entry.get("raw") if isinstance(h_entry.get("raw"), dict) else None
+            return int(self.get_hero_power(hid_v, raw_v)) if (hid_v > 0 and hasattr(self, "get_hero_power")) else 0
+
+        sorted_heroes = sorted(
+            heroes_now,
+            key=lambda h: (
+                _hero_power(h),
+                int(h.get("level") or 0),
+                int(h.get("quality") or 0),
+                -int(h.get("hero_id") or h.get("heroID") or h.get("id") or 0),
+            ),
+            reverse=True,
+        )
+        selected_heroes: List[int] = []
+        selected_hero_power = 0
+        for h in sorted_heroes[:max_heroes]:
+            hid = int(h.get("hero_id") or h.get("heroID") or h.get("id") or 0)
+            if hid > 0:
+                selected_heroes.append(hid)
+                selected_hero_power += _hero_power(h)
+
+        # 4) السعة القصوى الحية للفيلق (tasks/march_capacity.py)
+        from tasks.march_capacity import get_march_capacity, get_march_capacity_no_heroes
+
+        live_mem = self._get_live_snapshot()
+        now_ts = int(time.time())
+        max_cap = int(
+            get_march_capacity(
+                live_mem,
+                hero_ids=selected_heroes or None,
+                only_normal_state=exclude_defend_heroes,
+                now=now_ts,
+            )
+            or 0
+        )
+        if max_cap <= 0:
+            max_cap = int(get_march_capacity_no_heroes(live_mem, now=now_ts) or 0)
+        if max_cap <= 0:
+            return {
+                "ok": False,
+                "can_kill": False,
+                "error_code": "INSUFFICIENT_CAPACITY",
+                "reason": "تعذر تحديد سعة الفيلق الحالية من الذاكرة الحية.",
+                "recommended_max_level": 0,
+            }
+
+        effective_count = min(wanted, max_cap)
+
+        # 5) ترتيب الجنود: الفرسان أولاً ثم بقية الفروع من الأعلى مستوى للأدنى
+        cavalry_pool: List[Dict[str, Any]] = []
+        other_pool: List[Dict[str, Any]] = []
+        total_available = 0
+        for s in soldiers_now:
+            sid = int(s.get("army_id") or s.get("id") or 0)
+            cnt = int(s.get("count") or 0)
+            lv = int(s.get("level") or 1)
+            if sid <= 0 or cnt <= 0:
+                continue
+            total_available += cnt
+            branch_code = int(s.get("branch_code") or ((sid % 1000) // 100))
+            entry = {
+                "army_id": sid,
+                "level": lv,
+                "count": cnt,
+                "unit_power": self._get_soldier_combat_power(sid, lv),
+                "is_combat_branch": 1 if branch_code in (4, 5, 6, 9) else 0,
+            }
+            (cavalry_pool if branch_code == 5 else other_pool).append(entry)
+
+        cavalry_pool.sort(key=lambda x: (x["level"], x["unit_power"], x["count"]), reverse=True)
+        other_pool.sort(
+            key=lambda x: (x["is_combat_branch"], x["level"], x["unit_power"], x["count"]),
+            reverse=True,
+        )
+
+        if total_available < effective_count:
+            return {
+                "ok": False,
+                "can_kill": False,
+                "error_code": "INSUFFICIENT_SOLDIERS",
+                "reason": (
+                    f"الجنود المتاحون في القلعة ({total_available:,}) أقل من العدد المطلوب "
+                    f"({effective_count:,}) للفيلق."
+                ),
+                "requested_count": wanted,
+                "effective_count": effective_count,
+                "available_soldiers": total_available,
+                "max_capacity": max_cap,
+                "recommended_max_level": 0,
+            }
+
+        # 6) تعبئة الفيلق حتى اكتمال العدد الفعلي
+        army_dict: Dict[str, int] = {}
+        raw_power = 0.0
+        total_sent = 0
+        remaining = effective_count
+        for s in (*cavalry_pool, *other_pool):
+            if remaining <= 0:
+                break
+            take = min(s["count"], remaining)
+            if take <= 0:
+                continue
+            army_dict[str(s["army_id"])] = take
+            raw_power += take * s["unit_power"]
+            total_sent += take
+            remaining -= take
+
+        # 7) نسبة القوة للعرض والسجلات فقط (لا تؤثر على قرار الإرسال)
+        npc_fc = 0
+        try:
+            npc_fc = int(self.get_target_combat_fc(t_norm, req_level) or 0)
+        except Exception:
+            npc_fc = 0
+        effective_power = raw_power * buff_mul
+        win_ratio = (effective_power / float(npc_fc)) if npc_fc > 0 else 0.0
+
+        return {
+            "ok": True,
+            "can_kill": True,
+            "error_code": "OK",
+            "tier": "fixed",
+            "target_type": t_norm,
+            "level": req_level,
+            "army": army_dict,
+            "hero_ids": selected_heroes,
+            "hero_power": selected_hero_power,
+            "total_soldiers": total_sent,
+            "requested_count": wanted,
+            "max_capacity": max_cap,
+            "raw_army_power": round(raw_power, 1),
+            "effective_power": round(effective_power, 1),
+            "npc_fc": npc_fc,
+            "win_ratio": round(win_ratio, 3),
+            "min_win_ratio": 0.0,
+        }
 
     def _get_active_gather_speed_multiplier(self, res_key: str) -> float:
         """حساب مضاعف سرعة الجمع النشط من الذاكرة الحية (buffCtrl كـ list وفق buff.lua)."""

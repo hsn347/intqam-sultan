@@ -58,6 +58,15 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
           const v = Number(rawHm.max_soldier_level ?? 10)
           return Number.isFinite(v) && v >= 1 && v <= 14 ? Math.trunc(v) : 10
         })(),
+        min_soldier_level: (() => {
+          const v = Number(rawHm.min_soldier_level ?? 1)
+          return Number.isFinite(v) && v >= 1 && v <= 14 ? Math.trunc(v) : 1
+        })(),
+        fixed_soldiers_enabled: Boolean(rawHm.fixed_soldiers_enabled ?? false),
+        fixed_soldiers_count: (() => {
+          const v = Number(rawHm.fixed_soldiers_count ?? 100000)
+          return Number.isFinite(v) && v >= 1 && v <= 50000000 ? Math.trunc(v) : 100000
+        })(),
       },
       gather_resources: (() => {
         const res = typeof rawGr.resource === 'string' && rawGr.resource.trim() ? rawGr.resource.trim().toLowerCase() : 'wood'
