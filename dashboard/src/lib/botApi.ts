@@ -883,6 +883,11 @@ export async function cancelGradualStartAdmin(): Promise<{
 }
 
 // ─── Proxies & Network Mode Management API ────────────────────────────────
+export interface ProxyWeakOverlap {
+  kingdom: string
+  count: number
+}
+
 export interface ProxyCardInfo {
   index?: number
   ip: string
@@ -894,6 +899,9 @@ export interface ProxyCardInfo {
   is_drained?: boolean
   assigned_castles: string[]
   assigned_users: string[]
+  weak_kingdom_overlaps?: ProxyWeakOverlap[]
+  shared_subnet24?: boolean
+  subnet24_peers?: string[]
   full_url: string
 }
 
@@ -909,6 +917,8 @@ export interface ProxiesStatusResponse {
   drained_ips?: string[]
   residential_count?: number
   free_count?: number
+  weak_kingdom_conflicts_total?: number
+  shared_subnet24_count?: number
   active_pool_name?: string
   total_bound_castles: number
   total_bound_users: number
@@ -933,6 +943,42 @@ export async function testAdminProxy(proxyUrl: string): Promise<{ ok: boolean; p
   })
   if (!res.ok) throw new Error('فشل اختبار البروكسي')
   return res.json()
+}
+
+export interface ProxySyncResult {
+  status: string
+  ok: boolean
+  network_mode: NetworkMode
+  active_pool: string
+  total_proxies: number
+  active_proxies_count: number
+  drained_count: number
+  residential_count: number
+  free_count: number
+  kept_count: number
+  added_ips: string[]
+  removed_ips: string[]
+  other_pool_added_count?: number
+  other_pool_removed_count?: number
+  stale_drained_removed?: string[]
+  held_new_as_drained: boolean
+  active_pool_guard_triggered?: boolean
+  orphaned_migrated: number
+  orphaned_unbound?: number
+  remapped_castles?: number
+  running_count?: number
+}
+
+export async function syncAdminProxies(holdNewAsDrained = true): Promise<ProxySyncResult> {
+  const authHeaders = await getAuthHeader()
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/proxies/sync`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hold_new_as_drained: holdNewAsDrained }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.detail || 'فشلت مزامنة البروكسيات من Webshare')
+  return data as ProxySyncResult
 }
 
 // ─── Manual proxy assignment (super admin) ───────────────────
@@ -997,6 +1043,55 @@ export const restoreAdminProxy = (proxyIp: string) =>
 
 export const unbindAdminProxy = (target: { castle_email: string } | { user_id: string }) =>
   adminProxyPost('unbind', target)
+
+export type ProxyRebalanceScope = 'stopped' | 'weak_conflicts' | 'all'
+
+export interface ProxyConflictMetrics {
+  weak_kingdom_conflicts: number
+  subnet24_weak_conflicts: number
+  kingdom_conflicts: number
+  user_conflicts: number
+}
+
+export interface ProxyRebalanceMove {
+  email: string
+  kingdom_id: string
+  castle_level: number | null
+  is_weak: boolean
+  is_running: boolean
+  from_index: number
+  to_index: number
+  from_ip: string
+  to_ip: string
+}
+
+export interface ProxyRebalanceResult {
+  status: string
+  ok: boolean
+  scope: ProxyRebalanceScope
+  dry_run: boolean
+  moved: number
+  running_count: number
+  before: ProxyConflictMetrics
+  after: ProxyConflictMetrics
+  moves: ProxyRebalanceMove[]
+  total_moves_previewed: number
+}
+
+export async function rebalanceAdminProxies(
+  scope: ProxyRebalanceScope,
+  dryRun = true,
+): Promise<ProxyRebalanceResult> {
+  const authHeaders = await getAuthHeader()
+  const res = await fetch(`${getApiBaseUrl()}/api/admin/proxies/rebalance`, {
+    method: 'POST',
+    headers: { ...authHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope, dry_run: dryRun }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.detail || 'فشلت عملية إعادة التوزيع')
+  return data as ProxyRebalanceResult
+}
 
 export interface NetworkModeResponse {
   status: string

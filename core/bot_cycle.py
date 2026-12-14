@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from core.game_client import ConcurrentLoginError
 import tasks as _tasks_pkg
 from tasks import (
+    AllianceHuntTask,
     AllianceTask,
     ArenaTask,
     BuildingTask,
@@ -70,6 +71,7 @@ REGISTERED_TASKS: List[Any] = [
     ForgeEquipmentTask,
     CureWoundedTask,
     AllianceTask,
+    AllianceHuntTask,
     WarMedalTask,
     DailyTrainTask,
     PetTask,
@@ -109,6 +111,7 @@ TASK_METADATA: Dict[str, Tuple[str, str]] = {
     "forge_equipment": ("🔨", "ورشة الحدادة"),
     "cure_wounded": ("🏥", "علاج الجرحى"),
     "alliance": ("🤝", "شؤون التحالف"),
+    "alliance_hunt": ("🏹", "صيد التحالف"),
     "war_medal": ("🎖️", "ميدالية الحرب"),
     "arena": ("🏟️", "حلبة الفرسان"),
     "hero_trial": ("🗡️", "محاكمة الأبطال"),
@@ -201,6 +204,9 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
             "target_pet": 1256,
         },
         "alliance": {
+            "enabled": False,
+        },
+        "alliance_hunt": {
             "enabled": False,
         },
         "building": {
@@ -306,6 +312,8 @@ DEFAULT_BOT_CONFIG: Dict[str, Any] = {
                 "enabled": False,
                 "monster_type": "normal",
                 "monster_level": 0,
+                "monster_min_level": 0,
+                "monster_max_level": 0,
                 "max_soldier_level_enabled": False,
                 "max_soldier_level": 10,
                 "min_soldier_level": 1,

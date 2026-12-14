@@ -545,14 +545,14 @@ function FixedSoldiersField({
                 if (!valid) setDraft(String(count))
               }}
               className={clsx(
-                'h-8 w-36 px-3 rounded-xl text-center text-sm font-semibold bg-white dark:bg-white/5 text-gray-900 dark:text-white border outline-none',
+                'bg-white dark:bg-white/5 px-3 border rounded-xl outline-none w-36 h-8 font-semibold text-gray-900 dark:text-white text-sm text-center',
                 valid ? 'border-gray-300 dark:border-white/15 focus:border-emerald-500 dark:focus:border-emerald-400/70' : 'border-rose-500 ring-1 ring-rose-500/40'
               )}
             />
           </div>
           <div
             dir="auto"
-            className={clsx('text-[12px] font-bold', valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}
+            className={clsx('font-bold text-[12px]', valid ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}
             style={{ textAlign: 'center' }}
           >
             {valid
@@ -825,6 +825,7 @@ function TaskTabContentInner({
     const materialSynthesisDraft = (currentDraft as any)?.material_synthesis
     const cureWoundedDraft = (currentDraft as any)?.cure_wounded
     const allianceDraft = (currentDraft as any)?.alliance
+    const allianceHuntDraft = (currentDraft as any)?.alliance_hunt
     const petDraft = (currentDraft as any)?.pet
     const forgeEquipmentDraft = (currentDraft as any)?.forge_equipment
     const dailyTrainDraft = (currentDraft as any)?.daily_train
@@ -853,6 +854,7 @@ function TaskTabContentInner({
         material_synthesis: materialSynthesisDraft,
         cure_wounded: cureWoundedDraft,
         alliance: allianceDraft,
+        alliance_hunt: allianceHuntDraft,
         pet: petDraft,
         forge_equipment: forgeEquipmentDraft,
         daily_train: dailyTrainDraft,
@@ -1071,6 +1073,7 @@ function TaskTabContentInner({
     const materialSynthesisConfig = (draftConfig as any)?.material_synthesis
     const cureWoundedConfig = (draftConfig as any)?.cure_wounded
     const allianceConfig = (draftConfig as any)?.alliance
+    const allianceHuntConfig = (draftConfig as any)?.alliance_hunt
     const petConfig = (draftConfig as any)?.pet
     const forgeEquipmentConfig = (draftConfig as any)?.forge_equipment
     const dailyTrainConfig = (draftConfig as any)?.daily_train
@@ -1096,6 +1099,7 @@ function TaskTabContentInner({
       ...(materialSynthesisConfig !== undefined ? { material_synthesis: materialSynthesisConfig } : {}),
       ...(cureWoundedConfig !== undefined ? { cure_wounded: cureWoundedConfig } : {}),
       ...(allianceConfig !== undefined ? { alliance: allianceConfig } : {}),
+      ...(allianceHuntConfig !== undefined ? { alliance_hunt: allianceHuntConfig } : {}),
       ...(petConfig !== undefined ? { pet: petConfig } : {}),
       ...(forgeEquipmentConfig !== undefined ? { forge_equipment: forgeEquipmentConfig } : {}),
       ...(dailyTrainConfig !== undefined ? { daily_train: dailyTrainConfig } : {}),
@@ -1439,8 +1443,12 @@ function TaskTabContentInner({
 
     const normalEnabled = Boolean(hm.enabled && hm.monster_type !== 'nebula')
     const nebulaEnabled = Boolean(hm.enabled && hm.monster_type === 'nebula')
-    const normalLevel = normalEnabled ? Number(hm.monster_level ?? 0) : 0
-    const nebulaLevel = nebulaEnabled ? Number(hm.monster_level ?? 0) : 0
+    const rawMinLv = Number(hm.monster_min_level ?? hm.monster_level ?? 0) || 0
+    const rawMaxLv = Number(hm.monster_max_level ?? hm.monster_level ?? 0) || 0
+    const normalMinLevel = normalEnabled ? rawMinLv : 0
+    const normalMaxLevel = normalEnabled ? rawMaxLv : 0
+    const nebulaMinLevel = nebulaEnabled ? rawMinLv : 0
+    const nebulaMaxLevel = nebulaEnabled ? rawMaxLv : 0
     const fixedSoldiersEnabled = Boolean(hm.fixed_soldiers_enabled ?? false)
     const fixedSoldiersCount = (() => {
       const v = Number(hm.fixed_soldiers_count ?? 100000)
@@ -1464,8 +1472,20 @@ function TaskTabContentInner({
       { id: 4, img: '/images/combat/slot4.png' },
     ]
 
-    const setMonsterOption = (type: 'normal' | 'nebula', enabled: boolean, level?: number) => {
-      const targetLv = level !== undefined ? level : (type === 'nebula' ? nebulaLevel : normalLevel)
+    const setMonsterOption = (
+      type: 'normal' | 'nebula',
+      enabled: boolean,
+      minLv?: number,
+      maxLv?: number
+    ) => {
+      const curMin = type === 'nebula' ? nebulaMinLevel : normalMinLevel
+      const curMax = type === 'nebula' ? nebulaMaxLevel : normalMaxLevel
+      let lo = minLv !== undefined ? minLv : curMin
+      let hi = maxLv !== undefined ? maxLv : curMax
+      if (lo > 0 && hi > 0 && lo > hi) {
+        if (minLv !== undefined) hi = lo
+        else lo = hi
+      }
       update(
         'march_manager',
         {
@@ -1473,7 +1493,9 @@ function TaskTabContentInner({
           hunt_monsters: {
             enabled,
             monster_type: type,
-            monster_level: targetLv,
+            monster_level: hi,
+            monster_min_level: lo,
+            monster_max_level: hi,
             max_soldier_level_enabled: maxSoldierLvEnabled,
             min_soldier_level: minSoldierLv,
             fixed_soldiers_enabled: fixedSoldiersEnabled,
@@ -1495,6 +1517,8 @@ function TaskTabContentInner({
             enabled: Boolean(hm.enabled ?? false),
             monster_type: (hm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
             monster_level: Number(hm.monster_level ?? 0) || 0,
+            monster_min_level: rawMinLv,
+            monster_max_level: rawMaxLv,
             max_soldier_level_enabled: rangeEnabled,
             max_soldier_level: cleanHi,
             min_soldier_level: cleanLo,
@@ -1518,6 +1542,8 @@ function TaskTabContentInner({
             enabled: Boolean(hm.enabled ?? false),
             monster_type: (hm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
             monster_level: Number(hm.monster_level ?? 0) || 0,
+            monster_min_level: rawMinLv,
+            monster_max_level: rawMaxLv,
             max_soldier_level_enabled: maxSoldierLvEnabled,
             max_soldier_level: maxSoldierLv,
             min_soldier_level: minSoldierLv,
@@ -1537,12 +1563,17 @@ function TaskTabContentInner({
       />
     )
 
-    const handleNebulaLevelChange = (v: number) => {
-      let clean = v
-      if (v > 0 && v < 41) {
-        clean = nebulaLevel === 0 ? 41 : 0
-      }
-      setMonsterOption('nebula', true, clean)
+    const normalizeNebulaStep = (v: number, prev: number) => {
+      if (v > 0 && v < 41) return prev === 0 ? 41 : 0
+      return v
+    }
+
+    const formatMonsterRangeSummary = (lo: number, hi: number) => {
+      if (lo === 0 && hi === 0) return t('common.auto', 'تلقائي')
+      if (lo === hi) return `Lv.${hi}`
+      if (lo === 0) return `≤ Lv.${hi}`
+      if (hi === 0) return `≥ Lv.${lo}`
+      return `Lv.${lo}–${hi}`
     }
 
     const soldierRangeLabel = minSoldierLv === maxSoldierLv ? `T${minSoldierLv}` : `T${minSoldierLv}–T${maxSoldierLv}`
@@ -1591,49 +1622,73 @@ function TaskTabContentInner({
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        {/* 1) الوحوش (العادية: 1–40 أو 0 تلقائي — تشكيل تلقائي ذكي) */}
+        {/* 1) الوحوش (العادية: 1–40 أو 0 تلقائي — نطاق من/إلى) */}
         <TaskRow
           id="combat_monsters"
           img="/images/combat/monster_all.png"
           label={t('tasks.invaders', 'الوحوش')}
-          summary={`${normalLevel === 0 ? t('common.auto', 'تلقائي') : `Lv.${normalLevel}`}${capSummarySuffix}`}
+          summary={`${formatMonsterRangeSummary(normalMinLevel, normalMaxLevel)}${capSummarySuffix}`}
           enabled={normalEnabled}
           onToggle={v => setMonsterOption('normal', v)}
           comingSoon={false}
         >
-          <div className="flex flex-wrap justify-between items-center gap-2.5 pt-0.5">
-            <SectionLabel text={t('common.level', 'المستوى')} noMargin />
-            <Stepper
-              value={normalLevel}
-              min={0}
-              max={40}
-              formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
-              onChange={v => setMonsterOption('normal', true, v)}
-            />
+          <div className="flex flex-col gap-2 pt-0.5">
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <SectionLabel text={`${t('common.level', 'المستوى')} (${t('tasks.soldierRangeMin', 'من')})`} noMargin />
+              <Stepper
+                value={normalMinLevel}
+                min={0}
+                max={40}
+                formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
+                onChange={v => setMonsterOption('normal', true, v, undefined)}
+              />
+            </div>
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <SectionLabel text={`${t('common.level', 'المستوى')} (${t('tasks.soldierRangeMax', 'إلى')})`} noMargin />
+              <Stepper
+                value={normalMaxLevel}
+                min={0}
+                max={40}
+                formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
+                onChange={v => setMonsterOption('normal', true, undefined, v)}
+              />
+            </div>
           </div>
           {renderMaxSoldierCap()}
           {renderFixedSoldiers()}
         </TaskRow>
 
-        {/* 2) وحوش السحاب (41–50 أو 0 تلقائي) */}
+        {/* 2) وحوش السحاب (41–50 أو 0 تلقائي — نطاق من/إلى) */}
         <TaskRow
           id="combat_nebula"
           img="/images/combat/nebula_monster.png"
           label={t('tasks.eliteRebels', 'وحوش السحاب')}
-          summary={`${nebulaLevel === 0 ? t('common.auto', 'تلقائي') : `Lv.${nebulaLevel}`}${capSummarySuffix}`}
+          summary={`${formatMonsterRangeSummary(nebulaMinLevel, nebulaMaxLevel)}${capSummarySuffix}`}
           enabled={nebulaEnabled}
           onToggle={v => setMonsterOption('nebula', v)}
           comingSoon={false}
         >
-          <div className="flex flex-wrap justify-between items-center gap-2.5 pt-0.5">
-            <SectionLabel text={t('common.level', 'المستوى')} noMargin />
-            <Stepper
-              value={nebulaLevel}
-              min={0}
-              max={50}
-              formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
-              onChange={handleNebulaLevelChange}
-            />
+          <div className="flex flex-col gap-2 pt-0.5">
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <SectionLabel text={`${t('common.level', 'المستوى')} (${t('tasks.soldierRangeMin', 'من')})`} noMargin />
+              <Stepper
+                value={nebulaMinLevel}
+                min={0}
+                max={50}
+                formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
+                onChange={v => setMonsterOption('nebula', true, normalizeNebulaStep(v, nebulaMinLevel), undefined)}
+              />
+            </div>
+            <div className="flex flex-wrap justify-between items-center gap-2.5">
+              <SectionLabel text={`${t('common.level', 'المستوى')} (${t('tasks.soldierRangeMax', 'إلى')})`} noMargin />
+              <Stepper
+                value={nebulaMaxLevel}
+                min={0}
+                max={50}
+                formatLabel={v => (v === 0 ? t('common.auto', 'تلقائي') : `Lv.${v}`)}
+                onChange={v => setMonsterOption('nebula', true, undefined, normalizeNebulaStep(v, nebulaMaxLevel))}
+              />
+            </div>
           </div>
           {renderMaxSoldierCap()}
           {renderFixedSoldiers()}
@@ -2157,6 +2212,15 @@ function TaskTabContentInner({
           comingSoon={false}
         />
 
+        {/* صيد التحالف (3 جولات يومياً) */}
+        <TaskRow
+          id="alliance_hunt"
+          img="/images/daily/alliance_hunt_tiger.png"
+          label={t('tasks.alliance_hunt', 'صيد التحالف')}
+          enabled={Boolean(cfg.alliance_hunt?.enabled)}
+          onToggle={toggle('alliance_hunt')}
+          comingSoon={false}
+        />
 
         {/* مهمة الحيوان (استلام الجوائز والإطعام المجاني) */}
         <TaskRow

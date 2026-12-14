@@ -186,6 +186,7 @@
         "command_hall": { "n": "Command Hall Tasks", "d": "Runs Command Hall tasks and claims rewards" },
         "imperial_mausoleum": { "n": "Imperial Mausoleum", "d": "Explores the pyramid with the free roll and claims reward" },
         "alliance": { "n": "Alliance Tasks", "d": "Alliance help, donations and alliance treasure" },
+        "alliance_hunt": { "n": "Alliance Hunt", "d": "Runs the 3 daily Alliance Hunt rounds with human-like pacing" },
         "daily_quest": { "n": "Daily Activity Quest Chests", "d": "Claims daily activity chests and development quest rewards" },
         "flower": { "n": "Give Flowers", "d": "Gifts flowers to complete the daily activity" }
       }
@@ -328,6 +329,7 @@
     "city_harvest": "City Harvest",
     "research": "Academy Research",
     "alliance": "Alliance Help",
+    "alliance_hunt": "Alliance Hunt",
     "port": "Trade Port",
     "train": "Train Troops",
     "pet_patrol": "Pet Patrol",
@@ -1129,6 +1131,37 @@
       "pageTitle": "Proxies & Network",
       "headerTitle": "Proxies & Network",
       "refresh": "Refresh",
+      "sync": {
+        "btn": "Sync Webshare",
+        "syncing": "Syncing...",
+        "tooltip": "Fetch updated proxies from Webshare and keep newly discovered IPs disabled until you test and re-enable them",
+        "successAddedStandby": "Synced: +{{added}} new proxy(ies) held awaiting activation ({{removed}} old removed)",
+        "successAddedStandbyOnly": "Synced: +{{added}} new proxy(ies) held awaiting testing and activation",
+        "successAddedActiveGuard": "Synced: +{{added}} new proxy(ies) kept active because no active proxies remained",
+        "successAddedActive": "Synced: +{{added}} new proxy(ies) added",
+        "successRemovedOnly": "Synced: removed {{removed}} proxy(ies) no longer on Webshare",
+        "successOtherPool": "Other pool synced (no changes in active pool)",
+        "noChanges": "Proxy list is already up to date with Webshare",
+        "orphanedMigrated": "Migrated {{count}} castle(s) from removed proxies to active proxies",
+        "error": "Failed to sync proxies from Webshare"
+      },
+      "rebalance": {
+        "btn": "Smart Rebalance",
+        "tooltip": "Separate same-kingdom, /24 subnet, and weak-castle (≤ Lv.30) overlaps with minimal moves and preview",
+        "title": "Surgical Proxy Rebalance",
+        "subtitle": "Moves only conflicting castles while keeping clean assignments untouched",
+        "scopeStopped": "Stopped only (Safest)",
+        "scopeWeak": "Weak overlaps (≤ Lv.30)",
+        "scopeAll": "All",
+        "weakConflicts": "Weak overlaps",
+        "subnet24Conflicts": "/24 overlaps",
+        "kingdomConflicts": "Kingdom overlaps",
+        "movesCount": "Castles to move",
+        "alreadyOptimal": "Current distribution is already optimal for this scope",
+        "applyBtn": "Apply ({{count}})",
+        "success": "Smart rebalance applied to {{count}} castle(s)",
+        "error": "Smart rebalance failed"
+      },
       "loading": "Loading...",
       "fetchError": "Failed to fetch proxy data from server",
       "modes": {
@@ -1174,6 +1207,9 @@
       "card": {
         "residentialBadge": "Residential",
         "freeBadge": "Free",
+        "weakOverlapLabel": "Weak overlap",
+        "sharedSubnetBadge": "Shared /24",
+        "sharedSubnetTooltip": "Shares /24 subnet with: {{peers}} — consider replacing one on Webshare",
         "castlesLabel": "Castles:",
         "castlesCount": "Castles ({{count}})",
         "testing": "Testing...",

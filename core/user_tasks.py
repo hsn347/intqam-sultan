@@ -42,6 +42,7 @@ TASK_CATALOG: List[Dict[str, str]] = [
     {"key": "daily_hunt",           "tab": "daily",     "label_ar": "صيد الوحوش اليومي",   "label_en": "Daily Monster Hunt",     "label_tr": "Günlük Canavar Avı"},
     {"key": "daily_gather",         "tab": "daily",     "label_ar": "الجمع اليومي",        "label_en": "Daily Gathering",        "label_tr": "Günlük Toplama"},
     {"key": "alliance",             "tab": "daily",     "label_ar": "شؤون التحالف",        "label_en": "Alliance Tasks",         "label_tr": "İttifak Görevleri"},
+    {"key": "alliance_hunt",        "tab": "daily",     "label_ar": "صيد التحالف",         "label_en": "Alliance Hunt",          "label_tr": "İttifak Avı"},
     {"key": "pet",                  "tab": "daily",     "label_ar": "الحيوان الأليف",      "label_en": "Pet Patrol",             "label_tr": "Evcil Hayvan"},
     {"key": "fountain",             "tab": "daily",     "label_ar": "نافورة الأمنيات",     "label_en": "Wishing Fountain",       "label_tr": "Dilek Çeşmesi"},
     {"key": "flower",               "tab": "daily",     "label_ar": "إهداء الزهور",        "label_en": "Send Flowers",           "label_tr": "Çiçek Gönderimi"},

@@ -186,6 +186,7 @@
         "command_hall": { "n": "Komuta Salonu Görevleri", "d": "Komuta Salonu görevlerini yapar ve ödülleri alır" },
         "imperial_mausoleum": { "n": "İmparatorluk Mozolesi", "d": "Ücretsiz atışla piramidi keşfeder ve ödülü alır" },
         "alliance": { "n": "İttifak Görevleri", "d": "İttifak yardımı, bağış ve ittifak hazinesi" },
+        "alliance_hunt": { "n": "İttifak Avı", "d": "Günlük 3 İttifak Avı turunu insan benzeri zamanlamayla tamamlar" },
         "daily_quest": { "n": "Günlük Aktivite Sandıkları", "d": "Aktivite sandıklarını ve gelişim görevi ödüllerini alır" },
         "flower": { "n": "Çiçek Hediye Etme", "d": "Günlük aktivite için çiçek hediye eder" }
       }
@@ -328,6 +329,7 @@
     "city_harvest": "Şehir Hasadı",
     "research": "Akademi Araştırması",
     "alliance": "İttifak Yardımı",
+    "alliance_hunt": "İttifak Avı",
     "port": "Ticaret Limanı",
     "train": "Asker Eğitimi",
     "pet_patrol": "Evcil Hayvan Devriyesi",
@@ -1127,6 +1129,37 @@
       "pageTitle": "Proxy'ler ve Ağ",
       "headerTitle": "Proxy'ler ve Ağ",
       "refresh": "Yenile",
+      "sync": {
+        "btn": "Webshare Senkronize Et",
+        "syncing": "Senkronize ediliyor...",
+        "tooltip": "Webshare'den güncel proxy'leri alır ve yeni IP'leri siz test edip etkinleştirene kadar devre dışı tutar",
+        "successAddedStandby": "Senkronize edildi: +{{added}} yeni proxy onay bekliyor ({{removed}} eski kaldırıldı)",
+        "successAddedStandbyOnly": "Senkronize edildi: +{{added}} yeni proxy test ve onay bekliyor",
+        "successAddedActiveGuard": "Senkronize edildi: aktif proxy kalmadığı için +{{added}} yeni proxy aktif bırakıldı",
+        "successAddedActive": "Senkronize edildi: +{{added}} yeni proxy eklendi",
+        "successRemovedOnly": "Senkronize edildi: Webshare'de olmayan {{removed}} proxy kaldırıldı",
+        "successOtherPool": "Diğer havuz senkronize edildi (aktif havuzda değişiklik yok)",
+        "noChanges": "Liste Webshare ile tamamen güncel — değişiklik yok",
+        "orphanedMigrated": "Kaldırılan proxy'lerdeki {{count}} kale aktif proxy'lere taşındı",
+        "error": "Webshare proxy senkronizasyonu başarısız oldu"
+      },
+      "rebalance": {
+        "btn": "Akıllı Dengeleme",
+        "tooltip": "Aynı krallık, /24 alt ağı ve zayıf kale (≤ Lv.30) çakışmalarını en az taşımayla önizleyip ayırır",
+        "title": "Cerrahi Proxy Dengeleme",
+        "subtitle": "Yalnızca çakışan kaleleri taşır, sorunsuz kalelere dokunmaz",
+        "scopeStopped": "Yalnızca durmuş (En güvenli)",
+        "scopeWeak": "Zayıf çakışmalar (≤ Lv.30)",
+        "scopeAll": "Tümü",
+        "weakConflicts": "Zayıf çakışma",
+        "subnet24Conflicts": "/24 çakışma",
+        "kingdomConflicts": "Krallık çakışması",
+        "movesCount": "Taşınacak kale",
+        "alreadyOptimal": "Bu kapsamda mevcut dağılım zaten en iyi durumda",
+        "applyBtn": "Uygula ({{count}})",
+        "success": "{{count}} kale için akıllı dengeleme uygulandı",
+        "error": "Akıllı dengeleme başarısız oldu"
+      },
       "loading": "Yükleniyor...",
       "fetchError": "Sunucudan proxy verileri alınamadı",
       "modes": {
@@ -1172,6 +1205,9 @@
       "card": {
         "residentialBadge": "Konut",
         "freeBadge": "Ücretsiz",
+        "weakOverlapLabel": "Zayıf çakışma",
+        "sharedSubnetBadge": "Ortak /24",
+        "sharedSubnetTooltip": "Aynı /24 alt ağını paylaşıyor: {{peers}} — Webshare'de birini değiştirmeniz önerilir",
         "castlesLabel": "Kaleler:",
         "castlesCount": "Kaleler ({{count}})",
         "testing": "Test ediliyor...",

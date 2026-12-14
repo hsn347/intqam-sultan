@@ -47,7 +47,7 @@ log = logging.getLogger("game_client")
 # ═════════════════════════════════════════════════════════════════════════════
 
 LOGIN_SERVER       = ("170.33.13.16", 10000)   # kohlogin.menaapp.net
-GAME_VERSION       = "2.86.004"                 # GAME_VERSION
+GAME_VERSION       = "2.88.001"                 # GAME_VERSION
 SYSTEM_PLATFORM    = "android"                  # systemPlatform
 DEFAULT_OS_VER     = "13"                       # systemVersion
 STORE              = "google"                   # store
@@ -2063,13 +2063,14 @@ class GameConnection:
         data: dict = None,
         timeout: float = 15.0,
         action: Optional[str] = None,
+        client_data: Any = None,
     ) -> Optional[dict]:
         if not self.is_connected:
             raise ConnectionResetError(f"[{self.account.email}] لا يوجد اتصال نشط بالبوابة لإرسال الاستعلام ({cmd}/{subcmd})")
 
         sess_id = self._session
         self._session += 1
-        pkt = pack_gate_request(cmd, subcmd, data, session=sess_id, secret=self.creds.secret)
+        pkt = pack_gate_request(cmd, subcmd, data, session=sess_id, secret=self.creds.secret, client_data=client_data)
 
         fut = asyncio.get_event_loop().create_future()
         self._pending[sess_id] = (str(cmd), fut)

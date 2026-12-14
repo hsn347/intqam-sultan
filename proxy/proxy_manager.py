@@ -15,14 +15,16 @@ proxy/proxy_manager.py — مدير بروكسيات SOCKS5 الذكي
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
 import json
 import logging
 import os
+import random
 import socket
 import threading
 import time
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 log = logging.getLogger("proxy_manager")
 
@@ -51,6 +53,419 @@ _lock = _manager_lock
 _proxy_enabled: bool = False  # البداية الافتراضية 'direct' حتى التفعيل من لوحة الأدمن
 _cached_server_ip: Optional[str] = None
 _DRAINED_PROXIES_SETTING_KEY = "drained_proxy_ips"
+
+# عتبة القلعة الضعيفة/الحساسة (100% من القلاع المحظورة المعروف مستواها كانت <= Lv.24)
+WEAK_CASTLE_MAX_LEVEL = 30
+
+
+def _ip_subnet24(ip: str) -> str:
+    """استخراج نطاق /24 من عنوان IPv4 (مثلاً 82.21.15.73 -> 82.21.15) لكشف وفصل البروكسيات المتجاورة."""
+    parts = str(ip or "").strip().split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return f"{parts[0]}.{parts[1]}.{parts[2]}"
+    return ""
+
+
+def _is_weak_castle(castle_level: Optional[int]) -> bool:
+    """تصنيف القلعة كضعيفة/حساسة: مستوى <= WEAK_CASTLE_MAX_LEVEL أو غير معروف مستواها بعد."""
+    return castle_level is None or castle_level <= 0 or castle_level <= WEAK_CASTLE_MAX_LEVEL
+
+
+class _ProxyDistributionState:
+    """
+    مصفوفة التشتيت المكاني والشبكي بـ 8 مستويات أولوية (الأصغر هو الأفضل):
+      1) same_kingdom_weak        — فصل القلاع الضعيفة من نفس المملكة على نفس الـ IP
+      2) same_subnet_kingdom_weak — فصل القلاع الضعيفة من نفس المملكة على نفس نطاق /24
+      3) same_kingdom_all         — فصل جميع قلاع نفس المملكة على نفس الـ IP
+      4) same_subnet_kingdom_all  — فصل جميع قلاع نفس المملكة على نفس نطاق /24
+      5) same_user_kingdom        — فصل قلاع نفس المستخدم داخل نفس المملكة
+      6) same_user                — فصل قلاع نفس المستخدم عبر الممالك
+      7) weak_total               — موازنة إجمالي القلاع الضعيفة (للقلعة الضعيفة فقط)
+      8) total                    — الأقل حمولة إجمالية
+    """
+
+    def __init__(self, proxies: List[Dict[str, Any]]):
+        self.total_proxies = len(proxies)
+        self.subnet_by_idx: List[str] = [_ip_subnet24(_proxy_ip(p)) for p in proxies]
+        self.total: Dict[int, int] = {i: 0 for i in range(self.total_proxies)}
+        self.weak_total: Dict[int, int] = {i: 0 for i in range(self.total_proxies)}
+        self.user_counts: Dict[str, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
+        self.kingdom_all: Dict[str, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
+        self.kingdom_weak: Dict[str, Dict[int, int]] = defaultdict(lambda: defaultdict(int))
+        self.subnet_kingdom_all: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        self.subnet_kingdom_weak: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        self.user_kingdom: Dict[Tuple[str, str], Dict[int, int]] = defaultdict(lambda: defaultdict(int))
+
+    def _sub(self, idx: int) -> str:
+        return self.subnet_by_idx[idx] if 0 <= idx < self.total_proxies else ""
+
+    def add(self, idx: int, user_id: str, kingdom_id: str, is_weak: bool) -> None:
+        if self.total_proxies <= 0:
+            return
+        safe = int(idx) % self.total_proxies
+        sub = self._sub(safe)
+        self.total[safe] = self.total.get(safe, 0) + 1
+        if is_weak:
+            self.weak_total[safe] = self.weak_total.get(safe, 0) + 1
+        if user_id:
+            self.user_counts[user_id][safe] += 1
+        if kingdom_id:
+            self.kingdom_all[kingdom_id][safe] += 1
+            if sub:
+                self.subnet_kingdom_all[kingdom_id][sub] += 1
+            if is_weak:
+                self.kingdom_weak[kingdom_id][safe] += 1
+                if sub:
+                    self.subnet_kingdom_weak[kingdom_id][sub] += 1
+            if user_id:
+                self.user_kingdom[(user_id, kingdom_id)][safe] += 1
+
+    def remove(self, idx: int, user_id: str, kingdom_id: str, is_weak: bool) -> None:
+        if self.total_proxies <= 0:
+            return
+        safe = int(idx) % self.total_proxies
+        sub = self._sub(safe)
+        self.total[safe] = max(0, self.total.get(safe, 0) - 1)
+        if is_weak:
+            self.weak_total[safe] = max(0, self.weak_total.get(safe, 0) - 1)
+        if user_id:
+            self.user_counts[user_id][safe] = max(0, self.user_counts[user_id][safe] - 1)
+        if kingdom_id:
+            self.kingdom_all[kingdom_id][safe] = max(0, self.kingdom_all[kingdom_id][safe] - 1)
+            if sub:
+                self.subnet_kingdom_all[kingdom_id][sub] = max(0, self.subnet_kingdom_all[kingdom_id][sub] - 1)
+            if is_weak:
+                self.kingdom_weak[kingdom_id][safe] = max(0, self.kingdom_weak[kingdom_id][safe] - 1)
+                if sub:
+                    self.subnet_kingdom_weak[kingdom_id][sub] = max(0, self.subnet_kingdom_weak[kingdom_id][sub] - 1)
+            if user_id:
+                self.user_kingdom[(user_id, kingdom_id)][safe] = max(0, self.user_kingdom[(user_id, kingdom_id)][safe] - 1)
+
+    def score(self, idx: int, user_id: str, kingdom_id: str, is_weak: bool) -> Tuple[int, int, int, int, int, int, int, int]:
+        sub = self._sub(idx)
+        same_k_weak = self.kingdom_weak[kingdom_id][idx] if kingdom_id else 0
+        same_sub_k_weak = self.subnet_kingdom_weak[kingdom_id][sub] if (kingdom_id and sub) else 0
+        same_k_all = self.kingdom_all[kingdom_id][idx] if kingdom_id else 0
+        same_sub_k_all = self.subnet_kingdom_all[kingdom_id][sub] if (kingdom_id and sub) else 0
+        same_u_k = self.user_kingdom[(user_id, kingdom_id)][idx] if (user_id and kingdom_id) else 0
+        same_u = self.user_counts[user_id][idx] if user_id else 0
+        w_load = self.weak_total.get(idx, 0) if is_weak else 0
+        t_load = self.total.get(idx, 0)
+        return (
+            same_k_weak,
+            same_sub_k_weak,
+            same_k_all,
+            same_sub_k_all,
+            same_u_k,
+            same_u,
+            w_load,
+            t_load,
+        )
+
+    def pick_best(self, candidates: List[int], user_id: str, kingdom_id: str, is_weak: bool) -> int:
+        return min(candidates, key=lambda i: self.score(i, user_id, kingdom_id, is_weak))
+
+    def weak_kingdom_overlaps_by_index(self) -> Dict[int, List[Dict[str, Any]]]:
+        """تداخلات الممالك للقلاع الضعيفة (count >= 2) لكل فهرس بروكسي."""
+        per_idx: Dict[int, List[Dict[str, Any]]] = {}
+        for k_id, idx_map in self.kingdom_weak.items():
+            if not k_id:
+                continue
+            for idx, cnt in idx_map.items():
+                if cnt >= 2:
+                    per_idx.setdefault(idx, []).append({"kingdom": k_id, "count": int(cnt)})
+        for idx in per_idx:
+            per_idx[idx].sort(key=lambda x: (-x["count"], x["kingdom"]))
+        return per_idx
+
+    def conflict_metrics(self) -> Dict[str, int]:
+        weak_k = sum(
+            max(0, cnt - 1)
+            for k_id, m in self.kingdom_weak.items()
+            if k_id
+            for cnt in m.values()
+        )
+        sub_weak_k = sum(
+            max(0, cnt - 1)
+            for k_id, m in self.subnet_kingdom_weak.items()
+            if k_id
+            for sub, cnt in m.items()
+            if sub
+        )
+        all_k = sum(
+            max(0, cnt - 1)
+            for k_id, m in self.kingdom_all.items()
+            if k_id
+            for cnt in m.values()
+        )
+        same_u = sum(
+            max(0, cnt - 1)
+            for uid, m in self.user_counts.items()
+            if uid
+            for cnt in m.values()
+        )
+        return {
+            "weak_kingdom_conflicts": int(weak_k),
+            "subnet24_weak_conflicts": int(sub_weak_k),
+            "kingdom_conflicts": int(all_k),
+            "user_conflicts": int(same_u),
+        }
+
+    @classmethod
+    def from_profiles(
+        cls,
+        proxies: List[Dict[str, Any]],
+        profiles: List[Dict[str, Any]],
+        exclude_emails: Optional[Set[str]] = None,
+    ) -> "_ProxyDistributionState":
+        state = cls(proxies)
+        excluded = exclude_emails or set()
+        for prof in profiles:
+            em = (prof.get("email") or "").strip().lower()
+            if em in excluded:
+                continue
+            pidx = prof.get("proxy_index")
+            if pidx is None or int(pidx) < 0:
+                continue
+            state.add(
+                int(pidx),
+                (prof.get("user_id") or "").strip(),
+                (prof.get("kingdom_id") or "").strip(),
+                _is_weak_castle(prof.get("castle_level")),
+            )
+        return state
+
+
+def _sort_castles_weak_first(castles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """ترتيب القلاع قبل التوزيع الجماعي: الضعيفة والممالك الأكثر كثافة أولاً."""
+    k_freq: Dict[str, int] = defaultdict(int)
+    for c in castles:
+        k = (c.get("kingdom_id") or "").strip()
+        if k:
+            k_freq[k] += 1
+    return sorted(
+        castles,
+        key=lambda c: (
+            0 if _is_weak_castle(c.get("castle_level")) else 1,
+            -k_freq.get((c.get("kingdom_id") or "").strip(), 0),
+            c.get("castle_level") if isinstance(c.get("castle_level"), int) else 0,
+            c.get("email") or "",
+        ),
+    )
+
+
+def _build_dist_state_locked(
+    proxies: List[Dict[str, Any]],
+    exclude_emails: Optional[Set[str]] = None,
+) -> Tuple[_ProxyDistributionState, Dict[str, Dict[str, Any]]]:
+    """بناء مصفوفة التشتيت المكاني وخريطة القلاع في استعلام SQLite واحد."""
+    profiles: List[Dict[str, Any]] = []
+    by_email: Dict[str, Dict[str, Any]] = {}
+    try:
+        from core.database import get_all_castles_proxy_profile
+        profiles = get_all_castles_proxy_profile()
+        for p in profiles:
+            by_email[p["email"]] = p
+    except Exception as e:
+        log.debug(f"[ProxyMgr] تعذر بناء مصفوفة توزيع البروكسيات: {e}")
+    return _ProxyDistributionState.from_profiles(proxies, profiles, exclude_emails=exclude_emails), by_email
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# البوابة الزمنية لتشتيت الاتصال (Per-IP Concurrency, Login Pacing & Kingdom Mutex)
+# غير حاجبة بالكامل (asyncio.Event) — استهلاك 0% CPU واستجابة فورية لإشارة الإيقاف
+# ══════════════════════════════════════════════════════════════════════════════
+
+IP_GATE_MAX_CONCURRENT = 2
+IP_GATE_PACING_MIN_SEC = 15.0
+IP_GATE_PACING_MAX_SEC = 35.0
+IP_GATE_SOFT_ESCAPE_SEC = 240.0  # فكّ ذكي ناعم بعد 4 دقائق للدورات الطويلة (صيد الوحوش)
+
+
+class ProxyTimingGate:
+    """
+    حارس تشتيت زمني للاتصالات المتزامنة على كل IP سكني:
+      - حد افتراضي: 2 اتصال متزامن لكل IP (مع فكّ ناعم بعد 4 دقائق عند انشغال القلاع بدورات طويلة).
+      - فاصل دخول عشوائي: 15-35 ثانية بين أي عمليتي دخول على نفس الـ IP.
+      - منع تزامن قلعتين من نفس المملكة في نفس اللحظة على نفس الـ IP أو نفس نطاق /24.
+    """
+
+    def __init__(
+        self,
+        max_concurrent: int = IP_GATE_MAX_CONCURRENT,
+        pacing_min_sec: float = IP_GATE_PACING_MIN_SEC,
+        pacing_max_sec: float = IP_GATE_PACING_MAX_SEC,
+        soft_escape_sec: float = IP_GATE_SOFT_ESCAPE_SEC,
+    ):
+        self.max_concurrent = max(1, int(max_concurrent))
+        self.pacing_min_sec = max(0.0, float(pacing_min_sec))
+        self.pacing_max_sec = max(self.pacing_min_sec, float(pacing_max_sec))
+        self.soft_escape_sec = max(0.0, float(soft_escape_sec))
+
+        self._active_by_ip: Dict[str, Set[str]] = {}
+        self._active_by_ip_kingdom: Dict[Tuple[str, str], Set[str]] = {}
+        self._active_by_sub_kingdom: Dict[Tuple[str, str], Set[str]] = {}
+        self._next_login_allowed_at: Dict[str, float] = {}
+        self._wake_events: Dict[int, asyncio.Event] = {}
+        self._seq: int = 0
+
+    def _get_wake_event(self) -> asyncio.Event:
+        loop_id = id(asyncio.get_running_loop())
+        ev = self._wake_events.get(loop_id)
+        if ev is None:
+            ev = asyncio.Event()
+            self._wake_events[loop_id] = ev
+        return ev
+
+    def _broadcast_wake(self) -> None:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = None
+        if loop_id is not None and loop_id in self._wake_events:
+            old_ev = self._wake_events[loop_id]
+            self._wake_events[loop_id] = asyncio.Event()
+            old_ev.set()
+
+    async def acquire(
+        self,
+        ip: str,
+        kingdom_id: str = "",
+        stop_event: Optional[asyncio.Event] = None,
+        on_wait: Optional[Callable[[str], None]] = None,
+    ) -> Optional[Tuple[str, str, str, str]]:
+        """حجز دور اتصال للـ IP والمملكة. يعيد slot_token لتحريره في finally، أو None إذا أُوقف البوت أثناء الانتظار."""
+        clean_ip = str(ip or "").strip()
+        if not clean_ip or clean_ip == "direct":
+            return ("", "", "", "")
+        sub24 = _ip_subnet24(clean_ip)
+        clean_k = str(kingdom_id or "").strip()
+        if clean_k and not clean_k.isdigit():
+            clean_k = ""
+
+        started_wait = time.monotonic()
+        notified_wait = False
+
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                return None
+
+            ev = self._get_wake_event()
+            now = time.monotonic()
+            waited = now - started_wait
+
+            pacing_rem = self._next_login_allowed_at.get(clean_ip, 0.0) - now
+            kingdom_busy = bool(
+                clean_k
+                and (
+                    self._active_by_ip_kingdom.get((clean_ip, clean_k))
+                    or (sub24 and self._active_by_sub_kingdom.get((sub24, clean_k)))
+                )
+            )
+            cur_count = len(self._active_by_ip.get(clean_ip, ()))
+            concurrency_busy = (cur_count >= self.max_concurrent) and (waited < self.soft_escape_sec)
+
+            if pacing_rem <= 0.0 and not kingdom_busy and not concurrency_busy:
+                self._seq += 1
+                token = f"slot_{self._seq}"
+                self._active_by_ip.setdefault(clean_ip, set()).add(token)
+                if clean_k:
+                    self._active_by_ip_kingdom.setdefault((clean_ip, clean_k), set()).add(token)
+                    if sub24:
+                        self._active_by_sub_kingdom.setdefault((sub24, clean_k), set()).add(token)
+                gap = random.uniform(self.pacing_min_sec, self.pacing_max_sec)
+                self._next_login_allowed_at[clean_ip] = now + gap
+                if len(self._next_login_allowed_at) > 256:
+                    self._next_login_allowed_at = {k: v for k, v in self._next_login_allowed_at.items() if v > now}
+                return (token, clean_ip, sub24, clean_k)
+
+            # حساب أدق مهلة انتظار حتى تحرير الخانة أو انتهاء فاصل الدخول
+            if kingdom_busy:
+                reason = "kingdom_busy"
+                wait_timeout = 10.0
+            elif concurrency_busy:
+                reason = "concurrency_busy"
+                wait_timeout = min(max(0.25, self.soft_escape_sec - waited), 10.0)
+            else:
+                reason = "login_pacing"
+                wait_timeout = max(0.05, pacing_rem)
+
+            if not notified_wait and on_wait is not None and (kingdom_busy or concurrency_busy or pacing_rem >= 3.0):
+                notified_wait = True
+                try:
+                    on_wait(reason)
+                except Exception:
+                    pass
+
+            if stop_event is not None:
+                t_ev = asyncio.create_task(ev.wait())
+                t_stop = asyncio.create_task(stop_event.wait())
+                try:
+                    await asyncio.wait(
+                        {t_ev, t_stop},
+                        timeout=wait_timeout,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    for t in (t_ev, t_stop):
+                        if not t.done():
+                            t.cancel()
+                            try:
+                                await t
+                            except (asyncio.CancelledError, Exception):
+                                pass
+            else:
+                try:
+                    await asyncio.wait_for(ev.wait(), timeout=wait_timeout)
+                except asyncio.TimeoutError:
+                    pass
+
+    def release(self, slot: Optional[Tuple[str, str, str, str]]) -> None:
+        """تحرير خانة الاتصال حتمياً (يُستدعى داخل finally) وإيقاظ القلاع المنتظرة فوراً."""
+        if not slot:
+            return
+        token, clean_ip, sub24, clean_k = slot
+        if not token or not clean_ip:
+            return
+
+        ip_set = self._active_by_ip.get(clean_ip)
+        if ip_set is not None:
+            ip_set.discard(token)
+            if not ip_set:
+                self._active_by_ip.pop(clean_ip, None)
+
+        if clean_k:
+            ik_set = self._active_by_ip_kingdom.get((clean_ip, clean_k))
+            if ik_set is not None:
+                ik_set.discard(token)
+                if not ik_set:
+                    self._active_by_ip_kingdom.pop((clean_ip, clean_k), None)
+            if sub24:
+                sk_set = self._active_by_sub_kingdom.get((sub24, clean_k))
+                if sk_set is not None:
+                    sk_set.discard(token)
+                    if not sk_set:
+                        self._active_by_sub_kingdom.pop((sub24, clean_k), None)
+
+        self._broadcast_wake()
+
+
+_timing_gate = ProxyTimingGate()
+
+
+async def acquire_ip_slot(
+    ip: str,
+    kingdom_id: str = "",
+    stop_event: Optional[asyncio.Event] = None,
+    on_wait: Optional[Callable[[str], None]] = None,
+) -> Optional[Tuple[str, str, str, str]]:
+    """حجز دور اتصال عبر بوابة التشتيت الزمني المركزية."""
+    return await _timing_gate.acquire(ip=ip, kingdom_id=kingdom_id, stop_event=stop_event, on_wait=on_wait)
+
+
+def release_ip_slot(slot: Optional[Tuple[str, str, str, str]]) -> None:
+    """تحرير دور الاتصال في بوابة التشتيت الزمني المركزية."""
+    _timing_gate.release(slot)
 
 
 def _proxy_ip(item: Dict[str, Any]) -> str:
@@ -194,36 +609,56 @@ def enable_proxy():
 WEBSHARE_PLANS_URL = "https://proxy.webshare.io/api/v2/subscription/plan/"
 
 
-def _fetch_from_api(api_key: Optional[str] = None, plan_id: Optional[int] = None) -> List[Dict[str, Any]]:
-    """جلب قائمة البروكسيات من Webshare API لباقة محددة (plan_id)."""
+def _fetch_from_api(
+    api_key: Optional[str] = None,
+    plan_id: Optional[int] = None,
+    strict: bool = False,
+) -> List[Dict[str, Any]]:
+    """جلب قائمة البروكسيات من Webshare API لباقة محددة (plan_id) مع دعم التصفح (pagination)."""
     effective_key = (api_key or "").strip() or _get_active_webshare_api_key_locked()
     if not effective_key:
         log.warning("[ProxyMgr] لم يتم تعيين مفتاح Webshare API!")
+        if strict:
+            raise RuntimeError("Missing Webshare API key")
         return []
 
-    url = f"{WEBSHARE_API_URL}&plan_id={plan_id}" if plan_id else WEBSHARE_API_URL
+    url: Optional[str] = f"{WEBSHARE_API_URL}&plan_id={plan_id}" if plan_id else WEBSHARE_API_URL
+    collected: List[Dict[str, Any]] = []
+    pages = 0
     try:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Token {effective_key}",
-                "User-Agent": "IntqamSultan-ProxyManager/1.0"
-            }
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            results = data.get("results", [])
-            log.info(f"[ProxyMgr] ✓ تم جلب {len(results)} بروكسي من Webshare API (plan_id={plan_id})")
-            return results
+        while url and pages < 20:
+            pages += 1
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "Authorization": f"Token {effective_key}",
+                    "User-Agent": "IntqamSultan-ProxyManager/1.0"
+                }
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                results = data.get("results", []) if isinstance(data, dict) else []
+                if isinstance(results, list):
+                    collected.extend(results)
+                next_url = data.get("next") if isinstance(data, dict) else None
+                url = str(next_url).strip() if next_url else None
+        log.info(f"[ProxyMgr] ✓ تم جلب {len(collected)} بروكسي من Webshare API (plan_id={plan_id})")
+        return collected
     except Exception as e:
         log.warning(f"[ProxyMgr] فشل الاتصال بـ Webshare API (plan_id={plan_id}): {e}")
+        if strict:
+            raise
         return []
 
 
-def _fetch_account_pools(api_key: str) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+def _fetch_account_pools(
+    api_key: str,
+    strict: bool = False,
+) -> Optional[Dict[str, List[Dict[str, Any]]]]:
     """
     جلب وتصنيف باقات حساب Webshare النشطة بدقة إلى سكنية مدفوعة (residential) ومجانية (free)
     عبر نقطة نهاية الخطط الرسمية /api/v2/subscription/plan/ لمنع خلط المجانية بالسكنية.
+    عند strict=True: أي خطأ شبكي أثناء جلب أي باقة يُرجع None لحماية القوائم الحالية من المسح.
     """
     clean_key = (api_key or "").strip()
     if not clean_key:
@@ -246,21 +681,25 @@ def _fetch_account_pools(api_key: str) -> Optional[Dict[str, List[Dict[str, Any]
     res_proxies: List[Dict[str, Any]] = []
     free_proxies: List[Dict[str, Any]] = []
 
-    for plan in plans:
-        if not isinstance(plan, dict):
-            continue
-        if str(plan.get("status", "")).lower() != "active":
-            continue
-        pid = plan.get("id")
-        if not pid:
-            continue
-        ptype = str(plan.get("proxy_type", "")).lower()
-        psub = str(plan.get("proxy_subtype", "")).lower()
-        fetched = _fetch_from_api(api_key=clean_key, plan_id=int(pid))
-        if ptype != "free" and psub in ("isp", "residential", "datacenter_and_isp"):
-            res_proxies.extend(fetched)
-        else:
-            free_proxies.extend(fetched)
+    try:
+        for plan in plans:
+            if not isinstance(plan, dict):
+                continue
+            if str(plan.get("status", "")).lower() != "active":
+                continue
+            pid = plan.get("id")
+            if not pid:
+                continue
+            ptype = str(plan.get("proxy_type", "")).lower()
+            psub = str(plan.get("proxy_subtype", "")).lower()
+            fetched = _fetch_from_api(api_key=clean_key, plan_id=int(pid), strict=strict)
+            if ptype != "free" and psub in ("isp", "residential", "datacenter_and_isp"):
+                res_proxies.extend(fetched)
+            else:
+                free_proxies.extend(fetched)
+    except Exception as e:
+        log.warning(f"[ProxyMgr] تعذر إكمال جلب باقات Webshare (strict={strict}): {e}")
+        return None
 
     return {"residential": res_proxies, "free": free_proxies}
 
@@ -475,7 +914,7 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
                     pass
                 return bound_url
 
-        # ── 3. تخصيص جديد ذكي (Anti-Affinity + Least-Loaded): فصل قلاع نفس المستخدم على بروكسيات نشطة فقط ──
+        # ── 3. تخصيص جديد ذكي (تشتيت مكاني بـ 8 مستويات: المملكة + نطاق /24 + الضعيفة + المستخدم + الحمولة) ──
         valid_indices = [
             i for i in range(total_proxies)
             if proxy_urls[i] and _proxy_ip(active_proxies[i]) not in drained_ips
@@ -484,40 +923,31 @@ def get_proxy_for_account(account_key: str, user_id: Optional[str] = None) -> Op
             log.error("[ProxyMgr] 🛑 جميع البروكسيات في الباقة النشطة مُخلاة أو غير صالحة — تم إيقاف التخصيص لمنع التسريب!")
             return None
 
-        counts: Dict[int, int] = {i: 0 for i in range(total_proxies)}
-        user_counts: Dict[int, int] = {i: 0 for i in range(total_proxies)}
-        try:
-            from core.database import get_all_castle_proxy_counts, get_user_proxy_counts
-            counts = get_all_castle_proxy_counts(total_proxies)
-            if effective_user_id:
-                user_counts = get_user_proxy_counts(effective_user_id, total_proxies)
-        except Exception:
-            for bound_url in c_bindings.values():
-                for i, u in enumerate(proxy_urls):
-                    if u == bound_url:
-                        counts[i] = counts.get(i, 0) + 1
+        dist, by_em = _build_dist_state_locked(active_proxies, exclude_emails={clean_email})
+        c_prof = by_em.get(clean_email) or {}
+        eff_uid = (effective_user_id or c_prof.get("user_id") or "").strip()
+        k_id = (c_prof.get("kingdom_id") or "").strip()
+        c_lvl = c_prof.get("castle_level")
+        is_weak = _is_weak_castle(c_lvl)
 
-        least_loaded_idx = min(
-            valid_indices,
-            key=lambda i: (user_counts.get(i, 0), counts.get(i, 0))
-        )
-        selected_url = proxy_urls[least_loaded_idx]
+        best_idx = dist.pick_best(valid_indices, eff_uid, k_id, is_weak)
+        selected_url = proxy_urls[best_idx]
         if not selected_url:
             return None
 
         try:
             from core.database import set_castle_proxy_index
-            set_castle_proxy_index(clean_email, least_loaded_idx)
+            set_castle_proxy_index(clean_email, best_idx)
         except Exception as e:
             log.warning(f"[ProxyMgr] تعذر حفظ proxy_index للقلعة ({clean_email}): {e}")
 
         c_bindings[clean_email] = selected_url
         _save_bindings()
-        new_count = counts.get(least_loaded_idx, 0) + 1
-        new_u_count = user_counts.get(least_loaded_idx, 0) + 1
+        sc = dist.score(best_idx, eff_uid, k_id, is_weak)
         log.info(
-            f"[ProxyMgr] ⚖️ [فصل قلاع المستخدم] ربط القلعة {clean_email} بالبروكسي رقم [{least_loaded_idx}] "
-            f"(قلاع المستخدم على هذا الـ IP: {new_u_count} | الحمولة الكلية: {new_count})."
+            f"[ProxyMgr] ⚖️ [تشتيت مكاني /24] ربط القلعة {clean_email} (K={k_id or '?'} | Lv={c_lvl or '?'}) "
+            f"بالبروكسي [{best_idx}] ({_proxy_ip(active_proxies[best_idx])}) "
+            f"[ضعيفة/مملكة: {sc[0]} | /24: {sc[1]} | مملكة: {sc[2]} | مستخدم: {sc[5]} | حمولة: {sc[7] + 1}]."
         )
         return selected_url
 
@@ -793,19 +1223,23 @@ def drain_proxies(
 
         from core.database import (
             get_castles_by_proxy_index,
-            get_all_castle_proxy_counts,
-            get_user_proxy_counts,
             set_castles_proxy_index_bulk,
         )
 
         castles: List[Dict[str, Any]] = []
-        seen_emails: set = set()
+        seen_emails: Set[str] = set()
         for src in sorted(target_indices):
             for c in get_castles_by_proxy_index(src, total):
                 em = (c.get("email") or "").strip().lower()
                 if em and em not in seen_emails:
                     seen_emails.add(em)
-                    castles.append({"email": em, "user_id": (c.get("user_id") or "").strip(), "src": src})
+                    castles.append({
+                        "email": em,
+                        "user_id": (c.get("user_id") or "").strip(),
+                        "kingdom_id": (c.get("kingdom_id") or "").strip(),
+                        "castle_level": c.get("castle_level"),
+                        "src": src,
+                    })
 
         _load_bindings()
         pool_key = "free" if get_network_mode() == "free" else "residential"
@@ -822,26 +1256,17 @@ def drain_proxies(
         targets: Dict[str, int] = {}
         moved_emails: List[str] = []
         if castles:
-            counts = get_all_castle_proxy_counts(total)
-            user_counts_cache: Dict[str, Dict[int, int]] = {}
+            dist, _by_em = _build_dist_state_locked(active, exclude_emails=seen_emails)
             by_dst: Dict[int, List[str]] = {}
 
-            for c in castles:
+            for c in _sort_castles_weak_first(castles):
                 em = c["email"]
                 uid = c["user_id"]
-                src = c["src"]
-                if uid:
-                    if uid not in user_counts_cache:
-                        user_counts_cache[uid] = get_user_proxy_counts(uid, total)
-                    u_cnt = user_counts_cache[uid]
-                    dst = min(candidates, key=lambda i: (u_cnt.get(i, 0), counts.get(i, 0)))
-                    u_cnt[src] = max(0, u_cnt.get(src, 0) - 1)
-                    u_cnt[dst] = u_cnt.get(dst, 0) + 1
-                else:
-                    dst = min(candidates, key=lambda i: counts.get(i, 0))
+                k_id = c["kingdom_id"]
+                is_weak = _is_weak_castle(c.get("castle_level"))
 
-                counts[src] = max(0, counts.get(src, 0) - 1)
-                counts[dst] = counts.get(dst, 0) + 1
+                dst = dist.pick_best(candidates, uid, k_id, is_weak)
+                dist.add(dst, uid, k_id, is_weak)
                 by_dst.setdefault(dst, []).append(em)
                 dst_url = _format_proxy_url(active[dst]) or ""
                 c_b[em] = dst_url
@@ -1022,11 +1447,7 @@ def _move_castle_off_ip(email: str, failed_ip: str, user_id: Optional[str] = Non
     if current_ip and current_ip != failed_ip:
         return current_ip
 
-    from core.database import (
-        get_all_castle_proxy_counts,
-        get_user_proxy_counts,
-        set_castles_proxy_index_bulk,
-    )
+    from core.database import set_castles_proxy_index_bulk
     with _manager_lock:
         active = get_active_proxies()
         total = len(active)
@@ -1039,10 +1460,12 @@ def _move_castle_off_ip(email: str, failed_ip: str, user_id: Optional[str] = Non
         ]
         if not candidates:
             return ""
-        counts = get_all_castle_proxy_counts(total)
-        uid = (user_id or _resolve_user_id_for_email(clean_email) or "").strip()
-        u_cnt = get_user_proxy_counts(uid, total) if uid else {}
-        dst = min(candidates, key=lambda i: (u_cnt.get(i, 0), counts.get(i, 0)))
+        dist, by_em = _build_dist_state_locked(active, exclude_emails={clean_email})
+        c_prof = by_em.get(clean_email) or {}
+        uid = (user_id or c_prof.get("user_id") or _resolve_user_id_for_email(clean_email) or "").strip()
+        k_id = (c_prof.get("kingdom_id") or "").strip()
+        is_weak = _is_weak_castle(c_prof.get("castle_level"))
+        dst = dist.pick_best(candidates, uid, k_id, is_weak)
         set_castles_proxy_index_bulk([clean_email], dst)
         _bind_emails_locked([clean_email], _format_proxy_url(active[dst]) or "")
         new_ip = _proxy_ip(active[dst])
@@ -1115,8 +1538,555 @@ def reload_proxies() -> int:
         return len(active)
 
 
+def _merge_pool_preserving_indices(
+    old_proxies: List[Dict[str, Any]],
+    fetched_proxies: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    دمج قائمة البروكسيات القادمة من Webshare مع القائمة المحلية دون تغيير فهارس الـ IPs المستمرة:
+      - كل IP قديم ما زال موجوداً في Webshare يحتفظ بنفس فهرسه بالضبط مع تحديث بياناته (المنفذ/بيانات الدخول/الدولة).
+      - الـ IPs الجديدة تُسكَّن في الخانات التي أفرغتها الـ IPs المحذوفة أولاً، ثم تُلحق بنهاية القائمة.
+      - عند تقلّص حجم الباقة وبقاء خانات فارغة، تُضغط القائمة بأقل حركة ممكنة من الذيل مع تسجيل index_remaps
+        لتحديث proxy_index للقلع المستمرة في SQLite دون تغيير IP أي قلعة.
+    """
+    fetched_by_ip: Dict[str, Dict[str, Any]] = {}
+    fetched_order: List[str] = []
+    for item in fetched_proxies:
+        if not isinstance(item, dict):
+            continue
+        ip = _proxy_ip(item)
+        if not ip or not _format_proxy_url(item):
+            continue
+        if ip not in fetched_by_ip:
+            fetched_by_ip[ip] = item
+            fetched_order.append(ip)
+
+    slots: List[Optional[Dict[str, Any]]] = [None] * len(old_proxies)
+    slot_origin: List[Optional[int]] = [None] * len(old_proxies)
+    kept_ips: List[str] = []
+    seen_old_ips: set = set()
+    removed_entries: List[tuple] = []
+    freed_indices: List[int] = []
+
+    for old_idx, old_item in enumerate(old_proxies):
+        old_ip = _proxy_ip(old_item) if isinstance(old_item, dict) else ""
+        if old_ip and old_ip in fetched_by_ip and old_ip not in seen_old_ips:
+            slots[old_idx] = fetched_by_ip[old_ip]
+            slot_origin[old_idx] = old_idx
+            seen_old_ips.add(old_ip)
+            kept_ips.append(old_ip)
+        else:
+            freed_indices.append(old_idx)
+            if old_ip:
+                removed_entries.append((old_idx, old_ip))
+
+    added_ips: List[str] = [ip for ip in fetched_order if ip not in seen_old_ips]
+
+    remaining_added = list(added_ips)
+    for free_idx in freed_indices:
+        if remaining_added:
+            new_ip = remaining_added.pop(0)
+            slots[free_idx] = fetched_by_ip[new_ip]
+            slot_origin[free_idx] = None
+
+    for new_ip in remaining_added:
+        slots.append(fetched_by_ip[new_ip])
+        slot_origin.append(None)
+
+    # ضغط أي فراغات متبقية عند تقلص الباقة (بحركة دنيا من نهاية القائمة فقط)
+    index_remaps: Dict[int, int] = {}
+    while slots and slots[-1] is None:
+        slots.pop()
+        slot_origin.pop()
+
+    i = 0
+    while i < len(slots):
+        if slots[i] is None:
+            tail_item = slots.pop()
+            tail_orig = slot_origin.pop()
+            slots[i] = tail_item
+            slot_origin[i] = tail_orig
+            if tail_orig is not None:
+                index_remaps[tail_orig] = i
+            while slots and slots[-1] is None:
+                slots.pop()
+                slot_origin.pop()
+        i += 1
+
+    merged: List[Dict[str, Any]] = [item for item in slots if item is not None]
+    return {
+        "merged": merged,
+        "kept_ips": kept_ips,
+        "added_ips": added_ips,
+        "removed_entries": removed_entries,
+        "index_remaps": index_remaps,
+    }
+
+
+def sync_proxies_from_webshare(hold_new_as_drained: bool = True) -> Dict[str, Any]:
+    """
+    مزامنة آمنة ومرنة لقائمة البروكسيات من Webshare API للحساب المعتمد حالياً:
+      1. جلب البروكسيات خارج _manager_lock (عدم تعطيل القلاع الشغالة أثناء اتصال API).
+      2. دمج يحفظ فهارس كل الـ IPs المستمرة بنسبة 100% (صفر قفزات IP للقلاع المستقرة).
+      3. عند hold_new_as_drained=True: وضع البروكسيات المكتشفة الجديدة في وضع الإخلاء/الانتظار تلقائياً
+         حتى يفحصها المشرف ويعيد تفعيلها يدوياً (مع حماية تلقائية ضد بقاء 0 بروكسي نشط).
+      4. معالجة كافة الحالات الحدية: استبدال بروكسيات مُخلاة، زيادة الباقة، تقلص الباقة مع إعادة
+         توجيه الفهارس في SQLite، ترحيل أي قلاع يتيمة كانت على IP حي حُذف من Webshare، وتحديث
+         روابط المصادقة/المنافذ في الارتباطات عند تغيّرها لنفس الـ IP.
+    """
+    global _residential_proxies, _free_proxies, _pools_loaded
+
+    with _manager_lock:
+        _ensure_loaded(force=False)
+        acc_data = _load_webshare_accounts_locked()
+        active_acc_id = str(acc_data.get("active_id", "") or "")
+        api_key = _get_active_webshare_api_key_locked()
+
+    if not api_key:
+        return {"ok": False, "msg": "لا يوجد مفتاح Webshare API فعّال"}
+
+    # جلب من Webshare خارج القفل لحماية زمن استجابة البوتات الحية
+    pools = _fetch_account_pools(api_key=api_key, strict=True)
+    if pools is None:
+        return {
+            "ok": False,
+            "msg": "تعذر الاتصال بـ Webshare API لجلب البروكسيات. لم يتم تعديل القائمة الحالية.",
+        }
+
+    with _manager_lock:
+        current_acc_id = str(_load_webshare_accounts_locked().get("active_id", "") or "")
+        if current_acc_id != active_acc_id:
+            return {
+                "ok": False,
+                "msg": "تم تغيير حساب Webshare النشط أثناء المزامنة — أعد المحاولة.",
+            }
+
+        _ensure_loaded(force=False)
+        _load_bindings()
+
+        mode = get_network_mode()
+        active_pool_name = "free" if mode == "free" else "residential"
+
+        old_res = list(_residential_proxies)
+        old_free = list(_free_proxies)
+        fetched_res = list(pools.get("residential", []) or [])
+        fetched_free = list(pools.get("free", []) or [])
+
+        old_active = old_free if active_pool_name == "free" else old_res
+        fetched_active = fetched_free if active_pool_name == "free" else fetched_res
+
+        if old_active and not fetched_active:
+            return {
+                "ok": False,
+                "msg": "لم يُرجع Webshare أي بروكسيات صالحة للباقة النشطة — تم الإبقاء على القائمة الحالية حمايةً للقلاع.",
+            }
+        if (old_res or old_free) and not fetched_res and not fetched_free:
+            return {
+                "ok": False,
+                "msg": "لم يُرجع Webshare أي بروكسيات نشطة — تم الإبقاء على القائمة الحالية.",
+            }
+
+        res_merge = _merge_pool_preserving_indices(old_res, fetched_res)
+        free_merge = _merge_pool_preserving_indices(old_free, fetched_free)
+        active_merge = free_merge if active_pool_name == "free" else res_merge
+
+        merged_res = res_merge["merged"]
+        merged_free = free_merge["merged"]
+        merged_active = active_merge["merged"]
+        old_total = len(old_active)
+        new_total = len(merged_active)
+
+        # ── 1. حساب حالة البروكسيات المُخلاة (تنظيف الميتة + قفل الجديدة اختيارياً مع حماية 0-نشط) ──
+        old_drained = _get_drained_ips_locked()
+        all_merged_ips = (
+            {_proxy_ip(p) for p in merged_res if _proxy_ip(p)}
+            | {_proxy_ip(p) for p in merged_free if _proxy_ip(p)}
+        )
+        new_drained: set = set(old_drained & all_merged_ips)
+        stale_drained_removed = sorted(old_drained - all_merged_ips)
+
+        held_by_pool: Dict[str, bool] = {"residential": False, "free": False}
+        guard_by_pool: Dict[str, bool] = {"residential": False, "free": False}
+
+        for p_name, p_merged, p_added in (
+            ("residential", merged_res, res_merge["added_ips"]),
+            ("free", merged_free, free_merge["added_ips"]),
+        ):
+            p_added_set = set(p_added)
+            if hold_new_as_drained and p_added_set:
+                surviving_active_in_pool = [
+                    _proxy_ip(p)
+                    for p in p_merged
+                    if _proxy_ip(p)
+                    and _proxy_ip(p) not in new_drained
+                    and _proxy_ip(p) not in p_added_set
+                ]
+                if surviving_active_in_pool:
+                    new_drained.update(p_added_set)
+                    held_by_pool[p_name] = True
+                else:
+                    # حماية ضد بقاء 0 بروكسي نشط في الباقة (تجنب توقف البوتات بسبب Anti-Leak)
+                    guard_by_pool[p_name] = True
+
+        # حفظ drained_proxy_ips قبل تعديل أي قلاع أو كاش لضمان الاتساق
+        if new_drained != old_drained:
+            if not _save_drained_ips_locked(new_drained):
+                return {"ok": False, "msg": "فشل حفظ حالة البروكسيات المُخلاة في قاعدة البيانات"}
+
+        # ── 2. لقطة ارتباطات SQLite للباقة النشطة قبل أي تعديل لمنع تصادم الفهارس ──
+        removed_old_indices = {old_idx for old_idx, _ip in active_merge["removed_entries"]}
+        index_remaps: Dict[int, int] = active_merge["index_remaps"]
+        orphaned_castles: List[Dict[str, Any]] = []
+        surviving_emails_by_new_idx: Dict[int, List[str]] = {}
+        remapped_castles_count = 0
+
+        if old_total > 0 and (removed_old_indices or index_remaps or new_total != old_total):
+            from core.database import get_castles_by_proxy_index
+
+            seen_orphan_emails: set = set()
+            for old_idx in range(old_total):
+                rows = get_castles_by_proxy_index(old_idx, old_total)
+                if not rows:
+                    continue
+                if old_idx in removed_old_indices:
+                    for c in rows:
+                        em = (c.get("email") or "").strip().lower()
+                        if em and em not in seen_orphan_emails:
+                            seen_orphan_emails.add(em)
+                            orphaned_castles.append({
+                                "email": em,
+                                "user_id": (c.get("user_id") or "").strip(),
+                                "kingdom_id": (c.get("kingdom_id") or "").strip(),
+                                "castle_level": c.get("castle_level"),
+                            })
+                else:
+                    new_idx = index_remaps.get(old_idx, old_idx)
+                    if new_idx != old_idx or new_total != old_total:
+                        ems = [
+                            (c.get("email") or "").strip().lower()
+                            for c in rows
+                            if (c.get("email") or "").strip()
+                        ]
+                        if ems:
+                            surviving_emails_by_new_idx.setdefault(new_idx, []).extend(ems)
+                            if new_idx != old_idx:
+                                remapped_castles_count += len(ems)
+
+        # تطبيق إعادة توجيه/تطبيع فهارس القلاع المستمرة (تحتفظ بنفس IP بالضبط)
+        if surviving_emails_by_new_idx:
+            from core.database import set_castles_proxy_index_bulk
+            for new_idx, em_list in surviving_emails_by_new_idx.items():
+                set_castles_proxy_index_bulk(em_list, new_idx)
+
+        # ── 3. ترحيل أي قلاع يتيمة كانت مرتبطة ببروكسي حُذف من Webshare ──
+        migrated_urls_by_email: Dict[str, str] = {}
+        orphaned_migrated_emails: List[str] = []
+        orphaned_unbound_count = 0
+
+        if orphaned_castles:
+            from core.database import set_castles_proxy_index_bulk
+
+            orphan_emails = [c["email"] for c in orphaned_castles]
+            set_castles_proxy_index_bulk(orphan_emails, -1)
+
+            active_candidates = [
+                i for i in range(new_total)
+                if _format_proxy_url(merged_active[i]) and _proxy_ip(merged_active[i]) not in new_drained
+            ]
+            if active_candidates:
+                dist, _by_em = _build_dist_state_locked(merged_active, exclude_emails=set(orphan_emails))
+                by_dst: Dict[int, List[str]] = {}
+
+                for c in _sort_castles_weak_first(orphaned_castles):
+                    em = c["email"]
+                    uid = c["user_id"]
+                    k_id = c.get("kingdom_id") or ""
+                    is_weak = _is_weak_castle(c.get("castle_level"))
+
+                    dst = dist.pick_best(active_candidates, uid, k_id, is_weak)
+                    dist.add(dst, uid, k_id, is_weak)
+                    by_dst.setdefault(dst, []).append(em)
+                    migrated_urls_by_email[em] = _format_proxy_url(merged_active[dst]) or ""
+                    orphaned_migrated_emails.append(em)
+
+                for dst_idx, em_list in by_dst.items():
+                    set_castles_proxy_index_bulk(em_list, dst_idx)
+            else:
+                orphaned_unbound_count = len(orphan_emails)
+
+        # ── 4. تحديث وتنظيف ملف الارتباطات (JSON) لكلا الباقتين ──
+        bindings_dirty = False
+        for p_name, p_merged in (("residential", merged_res), ("free", merged_free)):
+            ip_to_new_url = {
+                _proxy_ip(p): _format_proxy_url(p)
+                for p in p_merged
+                if _proxy_ip(p) and _format_proxy_url(p)
+            }
+            c_b = _castle_bindings.setdefault(p_name, {})
+            u_b = _user_bindings.setdefault(p_name, {})
+
+            for em_k in list(c_b.keys()):
+                ip_val = _url_ip(c_b[em_k])
+                if ip_val in ip_to_new_url:
+                    if c_b[em_k] != ip_to_new_url[ip_val]:
+                        c_b[em_k] = ip_to_new_url[ip_val]
+                        bindings_dirty = True
+                else:
+                    del c_b[em_k]
+                    bindings_dirty = True
+
+            for uid_k in list(u_b.keys()):
+                ip_val = _url_ip(u_b[uid_k])
+                if ip_val in ip_to_new_url:
+                    if u_b[uid_k] != ip_to_new_url[ip_val]:
+                        u_b[uid_k] = ip_to_new_url[ip_val]
+                        bindings_dirty = True
+                else:
+                    del u_b[uid_k]
+                    bindings_dirty = True
+
+        if migrated_urls_by_email:
+            c_b_active = _castle_bindings.setdefault(active_pool_name, {})
+            for em, new_url in migrated_urls_by_email.items():
+                if new_url:
+                    c_b_active[em] = new_url
+            bindings_dirty = True
+
+        if bindings_dirty:
+            _save_bindings()
+
+        # ── 5. اعتماد القوائم المدموجة في الذاكرة والقرص ──
+        _residential_proxies = merged_res
+        _free_proxies = merged_free
+        _pools_loaded = True
+        _save_pool("residential", _residential_proxies)
+        _save_pool("free", _free_proxies)
+        _sync_active_proxies_legacy()
+
+        added_ips = list(active_merge["added_ips"])
+        removed_ips = [ip for _idx, ip in active_merge["removed_entries"]]
+        kept_count = len(active_merge["kept_ips"])
+        other_pool_name = "residential" if active_pool_name == "free" else "free"
+        other_merge = res_merge if other_pool_name == "residential" else free_merge
+
+        drained_in_active = sum(1 for p in merged_active if _proxy_ip(p) in new_drained)
+        active_in_pool = len(merged_active) - drained_in_active
+        held_effective = bool(held_by_pool[active_pool_name])
+        guard_triggered = bool(guard_by_pool[active_pool_name])
+
+        log.info(
+            f"[ProxyMgr] 🔄 [مزامنة Webshare] الباقة={active_pool_name} | "
+            f"الإجمالي={new_total} (نشط={active_in_pool}، مُخلى/بانتظار التفعيل={drained_in_active}) | "
+            f"مستمرة={kept_count} | جديدة=+{len(added_ips)} {added_ips} | محذوفة=-{len(removed_ips)} | "
+            f"قفل_الجديدة={held_effective} | حارس_0_نشط={guard_triggered} | "
+            f"ترحيل_يتيمة={len(orphaned_migrated_emails)} | إعادة_فهرسة={remapped_castles_count}"
+        )
+
+        return {
+            "ok": True,
+            "network_mode": mode,
+            "active_pool": active_pool_name,
+            "total_proxies": new_total,
+            "active_proxies_count": active_in_pool,
+            "drained_count": drained_in_active,
+            "residential_count": len(_residential_proxies),
+            "free_count": len(_free_proxies),
+            "kept_count": kept_count,
+            "added_ips": added_ips,
+            "removed_ips": removed_ips,
+            "other_pool_added_count": len(other_merge["added_ips"]),
+            "other_pool_removed_count": len(other_merge["removed_entries"]),
+            "stale_drained_removed": stale_drained_removed,
+            "held_new_as_drained": held_effective,
+            "active_pool_guard_triggered": guard_triggered,
+            "orphaned_migrated": len(orphaned_migrated_emails),
+            "orphaned_unbound": orphaned_unbound_count,
+            "remapped_castles": remapped_castles_count,
+            "emails": orphaned_migrated_emails,
+        }
+
+
+def rebalance_proxies(
+    scope: str = "stopped",
+    dry_run: bool = True,
+    running_emails: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """
+    إعادة توزيع جراحية بأقل تحركات ممكنة لفصل تداخلات الممالك ونطاق /24 والقلاع الضعيفة (<= Lv.30) والمستخدمين:
+      - scope='stopped': يحرّك القلاع الموقوفة المتصادمة فقط (0 قفزات للشغالة — الافتراضي).
+      - scope='weak_conflicts': يحرّك القلاع الضعيفة المتصادمة فقط (مع أولوية الموقوفة قبل الشغالة).
+      - scope='all': يحرّك جميع القلاع المتصادمة (مع أولوية الموقوفة قبل الشغالة).
+      - dry_run=True: معاينة كاملة قبل/بعد بدون أي تعديل على SQLite أو الارتباطات.
+    """
+    clean_scope = str(scope or "stopped").strip().lower()
+    if clean_scope not in ("stopped", "weak_conflicts", "all"):
+        clean_scope = "stopped"
+    running_set = {(e or "").strip().lower() for e in (running_emails or []) if e}
+
+    with _manager_lock:
+        _ensure_loaded()
+        _load_bindings()
+        mode = get_network_mode()
+        pool_key = "free" if mode == "free" else "residential"
+        active = get_active_proxies()
+        total = len(active)
+        if total < 2:
+            return {"ok": False, "msg": "يلزم وجود بروكسيين نشطين على الأقل لإجراء إعادة التوزيع الذكي"}
+
+        drained_ips = _get_drained_ips_locked()
+        active_candidates = [
+            i for i in range(total)
+            if _format_proxy_url(active[i]) and _proxy_ip(active[i]) not in drained_ips
+        ]
+        if len(active_candidates) < 2:
+            return {"ok": False, "msg": "يلزم وجود بروكسيين نشطين غير مُخليين على الأقل لإعادة التوزيع"}
+        active_cand_set = set(active_candidates)
+
+        from core.database import get_all_castles_proxy_profile, set_castles_proxy_index_bulk
+        profiles = [
+            p for p in get_all_castles_proxy_profile()
+            if p.get("proxy_index") is not None and int(p["proxy_index"]) >= 0
+        ]
+        dist = _ProxyDistributionState.from_profiles(active, profiles)
+        before_metrics = dist.conflict_metrics()
+
+        orig_idx_map: Dict[str, int] = {}
+        cur_idx_map: Dict[str, int] = {}
+        prof_map: Dict[str, Dict[str, Any]] = {}
+        for p in profiles:
+            em = p["email"]
+            idx = int(p["proxy_index"]) % total
+            orig_idx_map[em] = idx
+            cur_idx_map[em] = idx
+            prof_map[em] = p
+
+        for _pass in range(2):
+            moved_in_pass = 0
+            candidates_to_check: List[Tuple[tuple, str]] = []
+            for em, p in prof_map.items():
+                is_run = em in running_set
+                is_weak = _is_weak_castle(p.get("castle_level"))
+                if clean_scope == "stopped" and is_run:
+                    continue
+                if clean_scope == "weak_conflicts" and not is_weak:
+                    continue
+                cur_i = cur_idx_map[em]
+                uid = (p.get("user_id") or "").strip()
+                k_id = (p.get("kingdom_id") or "").strip()
+                sub = dist._sub(cur_i)
+                cur_kw = max(0, dist.kingdom_weak[k_id][cur_i] - (1 if (k_id and is_weak) else 0)) if k_id else 0
+                cur_skw = max(0, dist.subnet_kingdom_weak[k_id][sub] - (1 if (k_id and sub and is_weak) else 0)) if (k_id and sub) else 0
+                cur_ka = max(0, dist.kingdom_all[k_id][cur_i] - (1 if k_id else 0)) if k_id else 0
+                cur_u = max(0, dist.user_counts[uid][cur_i] - 1) if uid else 0
+                if cur_i in active_cand_set and cur_kw == 0 and cur_skw == 0 and cur_ka == 0 and cur_u == 0:
+                    continue
+                sort_key = (
+                    0 if cur_i not in active_cand_set else 1,
+                    0 if is_weak else 1,
+                    0 if not is_run else 1,
+                    -cur_kw,
+                    -cur_skw,
+                    -cur_ka,
+                    -cur_u,
+                    p.get("castle_level") if isinstance(p.get("castle_level"), int) else 0,
+                    em,
+                )
+                candidates_to_check.append((sort_key, em))
+
+            candidates_to_check.sort(key=lambda x: x[0])
+
+            for _sk, em in candidates_to_check:
+                p = prof_map[em]
+                cur_i = cur_idx_map[em]
+                uid = (p.get("user_id") or "").strip()
+                k_id = (p.get("kingdom_id") or "").strip()
+                is_weak = _is_weak_castle(p.get("castle_level"))
+
+                dist.remove(cur_i, uid, k_id, is_weak)
+                if cur_i in active_cand_set:
+                    cur_score = dist.score(cur_i, uid, k_id, is_weak)
+                else:
+                    cur_score = (999999, 999999, 999999, 999999, 999999, 999999, 999999, 999999)
+
+                best_i = dist.pick_best(active_candidates, uid, k_id, is_weak)
+                best_score = dist.score(best_i, uid, k_id, is_weak)
+
+                # شرط الحركة الجراحي: لا تتحرك القلعة إلا إذا قلّل التصادم (IP + /24 + مملكة + مستخدم) بشكل صارم
+                should_move = (best_i != cur_i) and (
+                    cur_i not in active_cand_set or best_score[:6] < cur_score[:6]
+                )
+                if should_move:
+                    cur_idx_map[em] = best_i
+                    dist.add(best_i, uid, k_id, is_weak)
+                    moved_in_pass += 1
+                else:
+                    dist.add(cur_i, uid, k_id, is_weak)
+
+            if moved_in_pass == 0:
+                break
+
+        after_metrics = dist.conflict_metrics()
+        net_moves: List[Dict[str, Any]] = []
+        moved_emails: List[str] = []
+        by_dst: Dict[int, List[str]] = {}
+        running_affected = 0
+
+        for em, orig_i in orig_idx_map.items():
+            final_i = cur_idx_map[em]
+            if final_i == orig_i:
+                continue
+            p = prof_map[em]
+            is_run = em in running_set
+            if is_run:
+                running_affected += 1
+            moved_emails.append(em)
+            by_dst.setdefault(final_i, []).append(em)
+            net_moves.append({
+                "email": em,
+                "kingdom_id": (p.get("kingdom_id") or "").strip(),
+                "castle_level": p.get("castle_level"),
+                "is_weak": _is_weak_castle(p.get("castle_level")),
+                "is_running": is_run,
+                "from_index": orig_i,
+                "to_index": final_i,
+                "from_ip": _proxy_ip(active[orig_i]),
+                "to_ip": _proxy_ip(active[final_i]),
+            })
+
+        net_moves.sort(key=lambda m: (0 if m["is_weak"] else 1, 0 if not m["is_running"] else 1, m["kingdom_id"], m["email"]))
+
+        if not dry_run and by_dst:
+            c_b = _castle_bindings.setdefault(pool_key, {})
+            for dst_idx, em_list in by_dst.items():
+                set_castles_proxy_index_bulk(em_list, dst_idx)
+                dst_url = _format_proxy_url(active[dst_idx]) or ""
+                if dst_url:
+                    for em in em_list:
+                        c_b[em] = dst_url
+            _save_bindings()
+            log.info(
+                f"[ProxyMgr] ✨ [إعادة توزيع ذكي] النطاق={clean_scope} | تحريك={len(moved_emails)} قلعة (شغالة={running_affected}) | "
+                f"ضعيفة/مملكة: {before_metrics['weak_kingdom_conflicts']}→{after_metrics['weak_kingdom_conflicts']} | "
+                f"/24: {before_metrics['subnet24_weak_conflicts']}→{after_metrics['subnet24_weak_conflicts']} | "
+                f"مملكة: {before_metrics['kingdom_conflicts']}→{after_metrics['kingdom_conflicts']}."
+            )
+
+        return {
+            "ok": True,
+            "scope": clean_scope,
+            "dry_run": bool(dry_run),
+            "moved": len(moved_emails),
+            "running_count": running_affected,
+            "before": before_metrics,
+            "after": after_metrics,
+            "moves": net_moves[:40],
+            "total_moves_previewed": len(net_moves),
+            "emails": moved_emails,
+        }
+
+
 def proxy_status() -> Dict[str, Any]:
-    """تقرير شامل يُظهر تفاصيل الـ IPs والقلاع والمستخدمين المربوطين لعرضها في صفحة AdminProxies."""
+    """تقرير شامل يُظهر تفاصيل الـ IPs والقلاع وشارات التداخل ونطاق /24 لعرضها في صفحة AdminProxies."""
     with _manager_lock:
         _ensure_loaded()
         _load_bindings()
@@ -1131,15 +2101,29 @@ def proxy_status() -> Dict[str, Any]:
 
         db_castle_map: Dict[int, List[str]] = {}
         db_user_map: Dict[int, List[str]] = {}
+        weak_overlaps_map: Dict[int, List[Dict[str, Any]]] = {}
+        weak_conflicts_total = 0
         try:
             from core.database import get_all_castle_proxy_assignments
             db_castle_map, db_user_map = get_all_castle_proxy_assignments(total_p)
+            dist_state, _by_em = _build_dist_state_locked(active_proxies)
+            weak_overlaps_map = dist_state.weak_kingdom_overlaps_by_index()
+            weak_conflicts_total = dist_state.conflict_metrics().get("weak_kingdom_conflicts", 0)
         except Exception:
             pass
+
+        # كشف البروكسيات المتشاركة في نفس نطاق /24
+        subnet_ips_map: Dict[str, List[str]] = defaultdict(list)
+        for p in active_proxies:
+            h = _proxy_ip(p)
+            s24 = _ip_subnet24(h)
+            if h and s24 and h not in subnet_ips_map[s24]:
+                subnet_ips_map[s24].append(h)
 
         proxies_list = []
         drained_ips = _get_drained_ips_locked()
         all_bound_users = set(u_bindings.keys())
+        shared_subnet_proxies_count = 0
         for idx, p in enumerate(active_proxies):
             url = _format_proxy_url(p)
             if url:
@@ -1156,6 +2140,11 @@ def proxy_status() -> Dict[str, Any]:
                         users.append(db_uid)
                     all_bound_users.add(db_uid)
 
+                s24 = _ip_subnet24(host)
+                peers = [ip for ip in subnet_ips_map.get(s24, []) if ip != host] if s24 else []
+                if peers:
+                    shared_subnet_proxies_count += 1
+
                 proxies_list.append({
                     "index": idx,
                     "ip": host,
@@ -1167,6 +2156,9 @@ def proxy_status() -> Dict[str, Any]:
                     "is_drained": host in drained_ips,
                     "assigned_castles": assigned,
                     "assigned_users": users,
+                    "weak_kingdom_overlaps": weak_overlaps_map.get(idx, []),
+                    "shared_subnet24": bool(peers),
+                    "subnet24_peers": peers,
                     "full_url": url
                 })
 
@@ -1187,6 +2179,8 @@ def proxy_status() -> Dict[str, Any]:
             "drained_ips": sorted(drained_ips),
             "residential_count": len(_residential_proxies),
             "free_count": len(_free_proxies),
+            "weak_kingdom_conflicts_total": int(weak_conflicts_total),
+            "shared_subnet24_count": int(shared_subnet_proxies_count),
             "active_pool_name": "سكنية مدفوعة (Static Residential)" if mode == "residential" else ("مجانية (Free Datacenter)" if mode == "free" else "IP السيرفر المباشر"),
             "total_bound_castles": len(all_bound_castles),
             "total_bound_users": len(all_bound_users),

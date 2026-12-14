@@ -1,16 +1,5 @@
 # -*- coding: utf-8 -*-
 """
-api_server.py — خادم FastAPI لإدارة ومراقبة بوتات انتقام السلاطين (Revenge of Sultans)
-═════════════════════════════════════════════════════════════════════════════════════
-يستقبل أوامر من لوحة التحكم (React / Vite) ويدير دورة حياة الحسابات عبر bot_manager.py.
-يعتمد كلياً على SQLite المحلية (database/castles.db) و session_cache.json.
-مستقل بنسبة 100% عن المحاكيات ولا يحتاج أي ADB أو Frida.
-
-التشغيل:
-python "E:\whiteout_survival\core\game_client.py" --email "hsnynytyy@gmail.com" --password "asdfghjkl150"
-  python api_server.py
-  python api_server.py --port 8765
-═════════════════════════════════════════════════════════════════════════════════════
 """
 
 from __future__ import annotations
@@ -53,6 +42,7 @@ from fastapi import (
     Depends,
     Security,
     Query,
+    Body,
     status,
 )
 from fastapi.middleware.cors import CORSMiddleware
@@ -587,6 +577,7 @@ class CastleConfigModel(BaseModel):
     material_synthesis: Optional[SimpleToggleConfig] = None
     cure_wounded: Optional[CureWoundedConfig] = None
     alliance: Optional[SimpleToggleConfig] = None
+    alliance_hunt: Optional[SimpleToggleConfig] = None
     war_medal: Optional[SimpleToggleConfig] = None
     daily_train: Optional[SimpleToggleConfig] = None
     pet: Optional[PetConfig] = None
@@ -2417,6 +2408,23 @@ async def admin_test_proxy(payload: Dict[str, Any], admin: Dict[str, Any] = Depe
     return await engine.proxy_call("test_single", {"proxy_url": proxy_url})
 
 
+@app.post("/api/admin/proxies/sync")
+async def admin_sync_proxies(
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+    admin: Dict[str, Any] = Depends(require_admin),
+):
+    """مزامنة قائمة البروكسيات من Webshare API دون تحريك البروكسيات المستمرة وإبقاء الجديدة بانتظار قرار المشرف."""
+    body = payload if isinstance(payload, dict) else {}
+    hold_new = bool(body.get("hold_new_as_drained", True))
+    res = await engine.proxy_call("sync_proxies", {"hold_new_as_drained": hold_new})
+    if not isinstance(res, dict) or not res.get("ok"):
+        detail = (res.get("msg") if isinstance(res, dict) else None) or "فشلت مزامنة البروكسيات من Webshare"
+        raise HTTPException(status_code=400, detail=detail)
+    res["running_count"] = _count_running_bots(res.get("emails") or [])
+    res.pop("emails", None)
+    return {"status": "ok", **res}
+
+
 def _count_running_bots(emails: List[str]) -> int:
     """عدد القلاع الشغالة حالياً من قائمة إيميلات (قراءة من الذاكرة الحية فقط)."""
     running = 0
@@ -2513,6 +2521,32 @@ def admin_proxy_restore(payload: Dict[str, Any], admin: Dict[str, Any] = Depends
         "proxy_ip": str(payload.get("proxy_ip", "") or "").strip() or None,
         "proxy_index": payload.get("proxy_index"),
     }))
+
+
+@app.post("/api/admin/proxies/rebalance")
+async def admin_proxy_rebalance(
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+    admin: Dict[str, Any] = Depends(require_admin),
+):
+    """معاينة أو تنفيذ إعادة توزيع جراحية لفصل تداخلات الممالك ونطاق /24 والقلاع الضعيفة بأقل تحركات ممكنة."""
+    body = payload if isinstance(payload, dict) else {}
+    scope = str(body.get("scope", "stopped") or "stopped").strip().lower()
+    dry_run = bool(body.get("dry_run", True))
+    running_emails = [
+        str(em).strip().lower()
+        for em, b in (engine.bots or {}).items()
+        if getattr(b, "is_running", False) or getattr(b, "is_task_alive", False)
+    ]
+    res = await engine.proxy_call("rebalance", {
+        "scope": scope,
+        "dry_run": dry_run,
+        "running_emails": running_emails,
+    })
+    if not isinstance(res, dict) or not res.get("ok"):
+        detail = (res.get("msg") if isinstance(res, dict) else None) or "فشلت عملية إعادة التوزيع"
+        raise HTTPException(status_code=400, detail=detail)
+    res.pop("emails", None)
+    return {"status": "ok", **res}
 
 
 @app.post("/api/admin/proxies/unbind")

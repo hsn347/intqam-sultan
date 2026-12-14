@@ -2,12 +2,12 @@
   "residential": {
     "users": {},
     "castles": {
-      "pgsrmfxtkbtrr@gmail.com": "socks5://tusabdgv:2nr895xy813r@195.40.137.196:5917",
       "beetoo3@hotmail.com": "socks5://tusabdgv:2nr895xy813r@82.21.15.89:6849",
       "lucifer@g4.coom": "socks5://tusabdgv:2nr895xy813r@46.203.20.115:6616",
       "beetoo1@hotmail.com": "socks5://tusabdgv:2nr895xy813r@136.0.170.243:6246",
       "beetoo2@hotmail.com": "socks5://tusabdgv:2nr895xy813r@166.0.42.96:6104",
-      "zzknonn@gmail.com": "socks5://tusabdgv:2nr895xy813r@46.202.34.57:7823"
+      "pgsrmfxtkbtrr@gmail.com": "socks5://tusabdgv:2nr895xy813r@82.21.15.73:6833",
+      "zzknonn@gmail.com": "socks5://tusabdgv:2nr895xy813r@46.203.20.115:6616"
     }
   },
   "free": {
@@ -16,13 +16,13 @@
   },
   "users": {},
   "castles": {
-    "pgsrmfxtkbtrr@gmail.com": "socks5://tusabdgv:2nr895xy813r@195.40.137.196:5917",
     "beetoo3@hotmail.com": "socks5://tusabdgv:2nr895xy813r@82.21.15.89:6849",
     "lucifer@g4.coom": "socks5://tusabdgv:2nr895xy813r@46.203.20.115:6616",
     "beetoo1@hotmail.com": "socks5://tusabdgv:2nr895xy813r@136.0.170.243:6246",
     "beetoo2@hotmail.com": "socks5://tusabdgv:2nr895xy813r@166.0.42.96:6104",
-    "zzknonn@gmail.com": "socks5://tusabdgv:2nr895xy813r@46.202.34.57:7823"
+    "pgsrmfxtkbtrr@gmail.com": "socks5://tusabdgv:2nr895xy813r@82.21.15.73:6833",
+    "zzknonn@gmail.com": "socks5://tusabdgv:2nr895xy813r@46.203.20.115:6616"
   },
   "active_mode": "residential",
-  "updated_at": 1796202559.1729765
+  "updated_at": 1797148298.8290856
 }

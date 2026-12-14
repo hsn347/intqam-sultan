@@ -112,6 +112,7 @@ _PROXY_PRESERVE_ATTRS: Tuple[str, ...] = (
     "_proxy_enabled",
     "_cached_server_ip",
     "_pools_loaded",
+    "_timing_gate",
 )
 
 

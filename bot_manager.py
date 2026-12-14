@@ -435,6 +435,27 @@ class CastleBot:
         """فحص أهلية القلعة والاشتراك بداية الدورة عبر وحدة core.bot_cycle الساخنة."""
         return _cycle().check_cycle_eligibility(self)
 
+    async def _wait_cycle_sleep(self, sleep_duration: float) -> bool:
+        """انتظار الدورة بنمط Zero-CPU مع عرض حالة انتظار الدورة العادية على الكارد."""
+        sleep_duration = max(1.0, float(sleep_duration))
+        next_ts = time.time() + sleep_duration
+        next_iso = datetime.fromtimestamp(next_ts, timezone.utc).isoformat()
+        next_dt = datetime.fromtimestamp(next_ts).strftime("%H:%M:%S")
+        wait_minutes = round(sleep_duration / 60, 1)
+
+        self._set_state(
+            "waiting",
+            f"انتظار الدورة (متبقي {int(wait_minutes)} دقيقة - الساعة {next_dt})",
+            next_run=next_iso
+        )
+        self.log(f"😴 انتهت الدورة. الدورة التالية #{self.iteration + 1} في تمام الساعة [{next_dt}] (بعد {int(wait_minutes)} دقيقة)...")
+
+        try:
+            await asyncio.wait_for(self._async_stop.wait(), timeout=sleep_duration)
+            return False
+        except (asyncio.TimeoutError, TimeoutError):
+            return True
+
     async def run(self):
         """الحلقة الرئيسية للتشغيل المستمر مع ضمان التنظيف الحتمي عند الإلغاء (Main Lifecycle Loop)"""
         self.is_running = True
@@ -447,6 +468,17 @@ class CastleBot:
         max_reconnect = min(int(self.config.get("max_reconnect_attempts", 2)), 2)
 
         self.log(f"🚀 انطلقت حلقة تشغيل البوت (أقصى محاولات إعادة اتصال: {max_reconnect}).")
+        _ip_gate_slot = None
+
+        def _release_gate() -> None:
+            nonlocal _ip_gate_slot
+            if _ip_gate_slot is not None:
+                try:
+                    from proxy import release_ip_slot
+                    release_ip_slot(_ip_gate_slot)
+                except Exception:
+                    pass
+                _ip_gate_slot = None
 
         try:
             while self.is_running and not self._stop_event.is_set() and not self._async_stop.is_set():
@@ -457,13 +489,65 @@ class CastleBot:
                     self.is_running = False
                     break
 
+                # استكمال نافذة الراحة اليومية النشطة (إن وجدت بعد إعادة تشغيل السيرفر) قبل أي اتصال
+                if not (getattr(self, "_cli_fixed_interval", None) and int(self._cli_fixed_interval) > 0):
+                    try:
+                        import core.database as _db
+                        _rest_cid = self.castle_id or self.email
+                        _rest = _db.get_or_create_daily_rest(_rest_cid)
+                        if int(_rest.get("status") or 0) == 1:
+                            _rem = float(_rest.get("rest_end_ts") or 0.0) - time.time()
+                            if _rem > 5.0:
+                                _done = await self._wait_cycle_sleep(_rem)
+                                if _done:
+                                    _db.complete_daily_rest(_rest_cid)
+                                continue
+                            _db.complete_daily_rest(_rest_cid)
+                    except Exception:
+                        pass
+
                 self.iteration += 1
                 self.log(f"\n{'═' * 55}\n  🔄 بدء الدورة رقم #{self.iteration}\n{'═' * 55}")
 
-                # 1. الاتصال باللعبة إن لم يكن متصلاً
+                # 1. حجز دور في بوابة التشتيت الزمني للـ IP قبل الاتصال (لا تُحجز أثناء النوم)
+                if (not self.conn or not self.conn.is_connected) and _ip_gate_slot is None:
+                    try:
+                        from proxy import acquire_ip_slot, get_proxy_for_account, get_proxy_ip_for_email, is_proxy_enabled
+                        if is_proxy_enabled():
+                            gate_ip = get_proxy_ip_for_email(self.email)
+                            if not gate_ip:
+                                resolved_u = get_proxy_for_account(self.email, user_id=self.user_id or None) or ""
+                                gate_ip = resolved_u.split("@")[-1].split(":")[0].strip() if resolved_u else ""
+                            gate_kingdom = str(getattr(self.creds, "kingdom_id", "") or "").strip()
+                            if not gate_kingdom:
+                                try:
+                                    import core.database as _db
+                                    gate_kingdom = _db.get_castle_kingdom_id(self.email)
+                                except Exception:
+                                    gate_kingdom = ""
+                            if gate_ip and gate_ip != "direct":
+                                def _on_gate_wait(reason: str) -> None:
+                                    self._set_state("waiting", "⏳ جاري تجهيز الاتصال...")
+                                    self.log(f"🚦 [بوابة البروكسي] انتظار دور التشتيت الزمني ({gate_ip} | سبب={reason})...")
+
+                                _ip_gate_slot = await acquire_ip_slot(
+                                    gate_ip,
+                                    kingdom_id=gate_kingdom,
+                                    stop_event=self._async_stop,
+                                    on_wait=_on_gate_wait,
+                                )
+                                if _ip_gate_slot is None:
+                                    break
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as _ge:
+                        self.log(f"⚠️ تعذر فحص بوابة التشتيت الزمني للـ IP: {_ge}")
+
+                # 2. الاتصال باللعبة إن لم يكن متصلاً
                 if not self.conn or not self.conn.is_connected:
                     ok = await self.connect()
                     if not ok:
+                        _release_gate()
                         if getattr(self, "is_password_error", False) or (self.conn_state == "error" and ("كلمة" in self.status_message or "password" in self.status_message.lower())):
                             self.log("🛑 تم إيقاف تشغيل البوت نهائياً بسبب خطأ في كلمة المرور — يرجى تصحيح كلمة المرور من واجهة المستخدم.")
                             self.is_running = False
@@ -500,12 +584,14 @@ class CastleBot:
                 try:
                     await self.execute_tasks()
                 except ConcurrentLoginError:
+                    _release_gate()
                     if self.conn and getattr(self.conn, "is_sealed", False):
                         await self._handle_seal_disconnect()
                         break
                     await self.handle_concurrent_login()
                     continue
                 except ConnectionCircuitBreakerError as e:
+                    _release_gate()
                     self.log(f"⚡ [قاطع الاتصال] تم اعتراض دورة المهام بواسطة قاطع الاتصال: {e}")
                     if self.conn and getattr(self.conn, "is_sealed", False):
                         await self._handle_seal_disconnect()
@@ -542,6 +628,7 @@ class CastleBot:
 
                 # فحص قاطع الاتصال بعد دورة المهام: إذا انقطع الاتصال أو حُظر الحساب أو طُرد لجهاز آخر
                 if not self.conn or not getattr(self.conn, "is_connected", False):
+                    _release_gate()
                     if self.conn and getattr(self.conn, "is_sealed", False):
                         await self._handle_seal_disconnect()
                         break
@@ -567,7 +654,7 @@ class CastleBot:
                     await asyncio.sleep(backoff_delay)
                     continue
 
-                # 3. إغلاق اتصال البوابة بأمان وتفريغ ذاكرة القلعة قبل النوم (40-60 دقيقة)
+                # 3. إغلاق اتصال البوابة بأمان وتحرير خانة البوابة الزمنية قبل النوم (40-60 دقيقة)
                 # يرسل إشعار الخروج الرسمي (1037/2 switch=False) ويوقف الـ Heartbeat ويمسح init_data
                 if self.conn:
                     try:
@@ -575,6 +662,7 @@ class CastleBot:
                     except Exception:
                         pass
                     self.conn = None
+                _release_gate()
 
                 # تنظيف صريح لمجمّع الذاكرة بعد تحرير كائن الاتصال وبيانات القلعة
                 try:
@@ -582,35 +670,40 @@ class CastleBot:
                 except Exception:
                     pass
 
-                # 4. حساب موعد الدورة القادمة والانتظار (المدة الأساسية + عشوائية ذكية 0 إلى 10 دقائق)
+                # 4. حساب موعد الدورة القادمة والانتظار (الراحة اليومية 3-3.5 ساعات أو الدورة العادية + عشوائية 0-10 دقائق)
+                entered_daily_rest = False
                 if getattr(self, "_cli_fixed_interval", None) and int(self._cli_fixed_interval) > 0:
-                    sleep_duration = int(self._cli_fixed_interval) * 60
+                    sleep_duration = float(int(self._cli_fixed_interval) * 60)
                 else:
-                    base_m = max(30, min(180, int(getattr(self, "loop_interval_minutes", 40) or 40)))
-                    sleep_duration = random.randint(base_m * 60, (base_m + 10) * 60)
-                next_ts = time.time() + sleep_duration
-                next_iso = datetime.fromtimestamp(next_ts, timezone.utc).isoformat()
-                next_dt = datetime.fromtimestamp(next_ts).strftime("%H:%M:%S")
-                wait_minutes = round(sleep_duration / 60, 1)
+                    sleep_duration = 0.0
+                    try:
+                        import core.database as _db
+                        _rest_cid = self.castle_id or self.email
+                        _rest = _db.get_or_create_daily_rest(_rest_cid)
+                        if int(_rest.get("status") or 0) == 0 and time.time() >= float(_rest.get("rest_start_ts") or 0.0):
+                            _rest_end_ts = _db.start_daily_rest(_rest_cid)
+                            sleep_duration = max(60.0, _rest_end_ts - time.time())
+                            entered_daily_rest = True
+                    except Exception:
+                        entered_daily_rest = False
+                    if sleep_duration <= 0.0:
+                        base_m = max(30, min(180, int(getattr(self, "loop_interval_minutes", 40) or 40)))
+                        sleep_duration = float(random.randint(base_m * 60, (base_m + 10) * 60))
 
-                self._set_state(
-                    "waiting",
-                    f"انتظار الدورة (متبقي {int(wait_minutes)} دقيقة - الساعة {next_dt})",
-                    next_run=next_iso
-                )
-                self.log(f"😴 انتهت الدورة. الدورة التالية #{self.iteration + 1} في تمام الساعة [{next_dt}] (بعد {int(wait_minutes)} دقيقة)...")
-
-                # انتظار هادئ بدون استهلاك للمعالج (Zero CPU Wait) وقابل للمقاطعة الفورية عند طلب الإيقاف
-                try:
-                    await asyncio.wait_for(self._async_stop.wait(), timeout=float(sleep_duration))
-                except (asyncio.TimeoutError, TimeoutError):
-                    pass
+                _wait_done = await self._wait_cycle_sleep(sleep_duration)
+                if entered_daily_rest and _wait_done:
+                    try:
+                        import core.database as _db
+                        _db.complete_daily_rest(self.castle_id or self.email)
+                    except Exception:
+                        pass
         except asyncio.CancelledError:
             self.log("🛑 تم استلام إشارة إلغاء المهمة الرئيسية للبوت.")
         except Exception as e:
             self.log(f"⚠️ خطأ غير متوقع في الحلقة الرئيسية: {e}")
         finally:
             # تنظيف حتمي لا يفشل أبداً حتى عند مقاطعة الكود
+            _release_gate()
             await self.stop()
 
     async def _handle_proxy_failure_and_wait(self):

@@ -220,6 +220,18 @@ def init_db(db_path: Optional[str] = None) -> None:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_castles_state ON castle_states(state, conn_state);")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_castles_created_at ON castle_states(created_at DESC);")
 
+                # ── جدول الراحة اليومية العشوائية لكل قلعة (3 إلى 3.5 ساعات مرة واحدة يومياً) ──
+                conn.execute("""
+                CREATE TABLE IF NOT EXISTS castle_daily_rest (
+                    castle_id TEXT PRIMARY KEY,
+                    rest_date TEXT NOT NULL,
+                    rest_start_ts REAL NOT NULL,
+                    rest_end_ts REAL DEFAULT 0,
+                    status INTEGER DEFAULT 0,
+                    updated_at TEXT
+                );
+                """)
+
                 # إنشاء حساب الأدمن الافتراضي
                 conn.execute("""
                 INSERT OR IGNORE INTO users (uid, email, username, role, created_at, status, max_castles)
@@ -2181,8 +2193,30 @@ def get_all_castle_proxy_assignments(total_proxies: int, db_path: Optional[str] 
     return castle_map, user_map
 
 
+def _extract_kingdom_id_from_info(info: Dict[str, Any]) -> str:
+    """استخراج رقم المملكة الحقيقي من castle_info (تجاهل النصوص الافتراضية قبل أول دخول)."""
+    raw = str(info.get("server_id") or info.get("kingdom_id") or "").strip()
+    return raw if raw.isdigit() else ""
+
+
+def _extract_castle_level_from_info(info: Dict[str, Any]) -> Optional[int]:
+    """استخراج مستوى القلعة الفعلي من castle_info (None إذا لم يُكشف بعد)."""
+    raw = info.get("castle_level")
+    if raw is None:
+        return None
+    try:
+        lvl = int(raw)
+        if lvl <= 0:
+            return None
+        if lvl == 1 and not _extract_kingdom_id_from_info(info):
+            return None
+        return lvl
+    except (TypeError, ValueError):
+        return None
+
+
 def get_castles_by_proxy_index(proxy_index: int, total_proxies: int, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
-    """القلاع المرتبطة بمؤشر بروكسي معيّن (بعد modulo على حجم الباقة النشطة) مع معرّف مالكها: [{email, user_id}]."""
+    """القلاع المرتبطة بمؤشر بروكسي معيّن (بعد modulo على حجم الباقة النشطة) مع مالكها ومملكتها ومستواها."""
     result: List[Dict[str, Any]] = []
     if total_proxies <= 0:
         return result
@@ -2190,14 +2224,82 @@ def get_castles_by_proxy_index(proxy_index: int, total_proxies: int, db_path: Op
     try:
         with get_connection(db_path) as conn:
             rows = conn.execute(
-                "SELECT LOWER(TRIM(email)) AS email, user_id, proxy_index FROM castle_states WHERE proxy_index >= 0"
+                "SELECT LOWER(TRIM(email)) AS email, user_id, proxy_index, castle_info FROM castle_states WHERE proxy_index >= 0"
             ).fetchall()
             for r in rows:
                 if r["email"] and int(r["proxy_index"]) % total_proxies == proxy_index:
-                    result.append({"email": str(r["email"]), "user_id": str(r["user_id"] or "").strip()})
+                    try:
+                        info = json.loads(r["castle_info"]) if r["castle_info"] else {}
+                    except Exception:
+                        info = {}
+                    if not isinstance(info, dict):
+                        info = {}
+                    result.append({
+                        "email": str(r["email"]),
+                        "user_id": str(r["user_id"] or "").strip(),
+                        "kingdom_id": _extract_kingdom_id_from_info(info),
+                        "castle_level": _extract_castle_level_from_info(info),
+                    })
     except Exception as e:
         log.warning(f"⚠️ خطأ أثناء قراءة قلاع البروكسي رقم {proxy_index}: {e}")
     return result
+
+
+def get_all_castles_proxy_profile(db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+    """
+    قراءة سريعة وموحّدة لملف توزيع القلاع من SQLite (استعلام واحد بدون كلمات مرور أو config):
+    ترجع [{email, user_id, proxy_index, kingdom_id, castle_level, state}].
+    """
+    result: List[Dict[str, Any]] = []
+    _ensure_init(db_path)
+    try:
+        with get_connection(db_path) as conn:
+            rows = conn.execute(
+                "SELECT LOWER(TRIM(email)) AS email, user_id, proxy_index, castle_info, state FROM castle_states WHERE TRIM(email) != ''"
+            ).fetchall()
+            for r in rows:
+                em = str(r["email"] or "").strip().lower()
+                if not em:
+                    continue
+                try:
+                    info = json.loads(r["castle_info"]) if r["castle_info"] else {}
+                except Exception:
+                    info = {}
+                if not isinstance(info, dict):
+                    info = {}
+                raw_idx = r["proxy_index"]
+                result.append({
+                    "email": em,
+                    "user_id": str(r["user_id"] or "").strip(),
+                    "proxy_index": int(raw_idx) if raw_idx is not None else -1,
+                    "kingdom_id": _extract_kingdom_id_from_info(info),
+                    "castle_level": _extract_castle_level_from_info(info),
+                    "state": str(r["state"] or "").strip().lower(),
+                })
+    except Exception as e:
+        log.warning(f"⚠️ خطأ أثناء قراءة ملف توزيع البروكسيات للقلاع: {e}")
+    return result
+
+
+def get_castle_kingdom_id(email: str, db_path: Optional[str] = None) -> str:
+    """استرجاع رقم المملكة المسجّل للقلعة في SQLite (إن وُجد) لاستخدامه في بوابة التشتيت الزمني."""
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return ""
+    _ensure_init(db_path)
+    try:
+        with get_connection(db_path) as conn:
+            row = conn.execute(
+                "SELECT castle_info FROM castle_states WHERE LOWER(TRIM(email)) = ? LIMIT 1",
+                (clean_email,)
+            ).fetchone()
+            if row and row["castle_info"]:
+                info = json.loads(row["castle_info"])
+                if isinstance(info, dict):
+                    return _extract_kingdom_id_from_info(info)
+    except Exception:
+        pass
+    return ""
 
 
 def get_user_castle_emails(user_id: str, db_path: Optional[str] = None) -> List[str]:
@@ -2742,5 +2844,133 @@ def _migrate_remove_packages_system(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS user_subscriptions;")
     conn.execute("DROP TABLE IF EXISTS packages;")
     log.info("✓ تم إتمام الترحيل الآمن وإلغاء جداول نظام الباقات القديم بنجاح (جميع المهام مفتوحة للمستخدمين الحاليين).")
+
+
+# ══════════════════════════════════════════════════════════════════
+# دوال الراحة اليومية العشوائية (3 إلى 3.5 ساعات لكل قلعة يومياً)
+# ══════════════════════════════════════════════════════════════════
+
+DAILY_REST_MIN_SECONDS = 180 * 60  # 3 ساعات
+DAILY_REST_MAX_SECONDS = 210 * 60  # 3 ساعات ونصف
+
+
+def _ensure_daily_rest_table(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+    CREATE TABLE IF NOT EXISTS castle_daily_rest (
+        castle_id TEXT PRIMARY KEY,
+        rest_date TEXT NOT NULL,
+        rest_start_ts REAL NOT NULL,
+        rest_end_ts REAL DEFAULT 0,
+        status INTEGER DEFAULT 0,
+        updated_at TEXT
+    );
+    """)
+
+
+def get_or_create_daily_rest(castle_id: str, now_ts: Optional[float] = None) -> Dict[str, Any]:
+    """جلب أو توليد نافذة الراحة اليومية العشوائية المستقلة للقلعة (مرة واحدة يومياً)."""
+    import random as _rnd
+    import time as _time
+
+    cid = (castle_id or "").strip()
+    now = float(now_ts if now_ts is not None else _time.time())
+    now_dt = datetime.fromtimestamp(now)
+    today_str = now_dt.strftime("%Y-%m-%d")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as conn:
+        _ensure_daily_rest_table(conn)
+        row = conn.execute(
+            "SELECT castle_id, rest_date, rest_start_ts, rest_end_ts, status FROM castle_daily_rest WHERE castle_id = ?",
+            (cid,),
+        ).fetchone()
+
+        if row:
+            r_status = int(row["status"] or 0)
+            r_end = float(row["rest_end_ts"] or 0.0)
+            # إذا كانت القلعة داخل راحة نشطة لم تنتهِ بعد (حتى لو عبرت منتصف الليل) تُكملها دون انقطاع
+            if r_status == 1 and r_end > now:
+                return dict(row)
+            if str(row["rest_date"] or "") == today_str:
+                return dict(row)
+
+        day_start_ts = now_dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+        latest_start_ts = day_start_ts + (20 * 3600) + (30 * 60)  # 20:30
+        cutoff_late_ts = day_start_ts + (20 * 3600)               # 20:00
+
+        if now > cutoff_late_ts:
+            # تشغيل متأخر لأول مرة اليوم: نؤجل أول راحة لليوم التالي لتجنب التجميد الفوري
+            rest_start_ts = now
+            status = 2
+        elif now < day_start_ts + 3600:
+            # بداية يوم جديد: توزيع عشوائي كامل على مدار اليوم (00:10 إلى 20:30)
+            rest_start_ts = float(_rnd.randint(int(day_start_ts + 600), int(latest_start_ts)))
+            status = 0
+        else:
+            # منتصف اليوم: ضمان تنفيذ دورة واحدة على الأقل قبل الدخول في الراحة
+            low_ts = min(int(now + 45 * 60), int(latest_start_ts))
+            rest_start_ts = float(_rnd.randint(low_ts, int(latest_start_ts)))
+            status = 0
+
+        conn.execute(
+            """
+            INSERT INTO castle_daily_rest (castle_id, rest_date, rest_start_ts, rest_end_ts, status, updated_at)
+            VALUES (?, ?, ?, 0, ?, ?)
+            ON CONFLICT(castle_id) DO UPDATE SET
+                rest_date = excluded.rest_date,
+                rest_start_ts = excluded.rest_start_ts,
+                rest_end_ts = 0,
+                status = excluded.status,
+                updated_at = excluded.updated_at;
+            """,
+            (cid, today_str, rest_start_ts, status, now_iso),
+        )
+        return {
+            "castle_id": cid,
+            "rest_date": today_str,
+            "rest_start_ts": rest_start_ts,
+            "rest_end_ts": 0.0,
+            "status": status,
+        }
+
+
+def start_daily_rest(castle_id: str, now_ts: Optional[float] = None) -> float:
+    """بدء نافذة الراحة اليومية العشوائية (3 إلى 3.5 ساعات) وتثبيت موعد انتهائها في SQLite."""
+    import random as _rnd
+    import time as _time
+
+    cid = (castle_id or "").strip()
+    now = float(now_ts if now_ts is not None else _time.time())
+    duration_sec = _rnd.randint(DAILY_REST_MIN_SECONDS, DAILY_REST_MAX_SECONDS)
+    rest_end_ts = now + float(duration_sec)
+    today_str = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with get_connection() as conn:
+        _ensure_daily_rest_table(conn)
+        conn.execute(
+            """
+            INSERT INTO castle_daily_rest (castle_id, rest_date, rest_start_ts, rest_end_ts, status, updated_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            ON CONFLICT(castle_id) DO UPDATE SET
+                rest_end_ts = excluded.rest_end_ts,
+                status = 1,
+                updated_at = excluded.updated_at;
+            """,
+            (cid, today_str, now, rest_end_ts, now_iso),
+        )
+    return rest_end_ts
+
+
+def complete_daily_rest(castle_id: str) -> None:
+    """وسم نافذة الراحة اليومية كمكتملة لليوم الحالي."""
+    cid = (castle_id or "").strip()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with get_connection() as conn:
+        _ensure_daily_rest_table(conn)
+        conn.execute(
+            "UPDATE castle_daily_rest SET status = 2, updated_at = ? WHERE castle_id = ?",
+            (now_iso, cid),
+        )
 
 

@@ -181,7 +181,7 @@ export interface MarchManagerConfig extends BaseTaskConfig {
   daily_gather: { enabled: boolean }
   explore_ruins: { enabled: boolean; explore_time: number; formation: number }
   resource_help: { enabled: boolean; target_x: number | null; target_y: number | null; resources: string }
-  hunt_monsters: { enabled: boolean; monster_type: 'normal' | 'nebula'; monster_level: number; max_soldier_level_enabled?: boolean; max_soldier_level?: number; min_soldier_level?: number; fixed_soldiers_enabled?: boolean; fixed_soldiers_count?: number }
+  hunt_monsters: { enabled: boolean; monster_type: 'normal' | 'nebula'; monster_level: number; monster_min_level?: number; monster_max_level?: number; max_soldier_level_enabled?: boolean; max_soldier_level?: number; min_soldier_level?: number; fixed_soldiers_enabled?: boolean; fixed_soldiers_count?: number }
   gather_resources: { enabled: boolean; resource: string; level: number }
 }
 
@@ -214,6 +214,7 @@ export interface CastleConfig {
   mail_rewards?: BaseTaskConfig
   arena?: ArenaConfig
   hero_trial?: SimpleToggleConfig
+  alliance_hunt?: SimpleToggleConfig
   command_hall?: CommandHallConfig
   stamina?: StaminaConfig
   skills: BaseTaskConfig & { target_skills: string[] }
@@ -335,7 +336,7 @@ export const DEFAULT_CASTLE_CONFIG: CastleConfig = {
     daily_gather: { enabled: false },
     explore_ruins: { enabled: false, explore_time: 14400, formation: 1 },
     resource_help: { enabled: false, target_x: null, target_y: null, resources: 'food,wood,iron' },
-    hunt_monsters: { enabled: false, monster_type: 'normal', monster_level: 0, max_soldier_level_enabled: false, max_soldier_level: 10, min_soldier_level: 1, fixed_soldiers_enabled: false, fixed_soldiers_count: 100000 },
+    hunt_monsters: { enabled: false, monster_type: 'normal', monster_level: 0, monster_min_level: 0, monster_max_level: 0, max_soldier_level_enabled: false, max_soldier_level: 10, min_soldier_level: 1, fixed_soldiers_enabled: false, fixed_soldiers_count: 100000 },
     gather_resources: { enabled: false, resource: 'wood', level: 0 },
   },
 }

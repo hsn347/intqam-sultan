@@ -313,6 +313,7 @@ class HuntMonstersTask(MarchManagerTask):
         self,
         monster_type: str,
         level: int,
+        search_min_level: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         """استدعاء مرن لـ search_best_monster يتوافق مع توقيع الدالة في MarchManagerTask."""
         fn: Any = self.search_best_monster
@@ -338,6 +339,9 @@ class HuntMonstersTask(MarchManagerTask):
 
         if "max_distance" in params and "max_distance" in self.config:
             kwargs["max_distance"] = float(self.config["max_distance"])
+
+        if search_min_level is not None and "search_min_level" in params:
+            kwargs["search_min_level"] = int(search_min_level)
 
         res = await fn(**kwargs)
         if not isinstance(res, dict):
@@ -549,13 +553,25 @@ class HuntMonstersTask(MarchManagerTask):
         form_target_type = "unified_monster" if allow_nebula else "monster"
         auto_downgrade = bool(self.config.get("auto_downgrade", True))
 
-        raw_lv = self.config.get("monster_level")
-        if raw_lv is None or str(raw_lv).strip().lower() in ("", "0", "auto", "none"):
-            requested_cap: Optional[int] = None
-        else:
-            default_lv = 41 if allow_nebula else 15
-            max_cap = 50 if allow_nebula else 40
-            requested_cap = max(1, min(max_cap, self._safe_int(raw_lv, default_lv)))
+        max_cap = 50 if allow_nebula else 40
+        def _parse_cfg_lv(val: Any) -> Optional[int]:
+            if val is None or str(val).strip().lower() in ("", "0", "auto", "none"):
+                return None
+            n = self._safe_int(val, 0)
+            return max(1, min(max_cap, n)) if n > 0 else None
+
+        cfg_min_lv = _parse_cfg_lv(self.config.get("monster_min_level"))
+        cfg_max_lv = _parse_cfg_lv(self.config.get("monster_max_level"))
+        # توافق عكسي كامل مع الإعداد القديم monster_level إذا لم يُحدد النطاق الجديد
+        if cfg_min_lv is None and cfg_max_lv is None:
+            legacy_lv = _parse_cfg_lv(self.config.get("monster_level"))
+            cfg_min_lv = legacy_lv
+            cfg_max_lv = legacy_lv
+        elif cfg_min_lv is not None and cfg_max_lv is not None and cfg_min_lv > cfg_max_lv:
+            cfg_min_lv, cfg_max_lv = cfg_max_lv, cfg_min_lv
+
+        requested_min: Optional[int] = cfg_min_lv
+        requested_cap: Optional[int] = cfg_max_lv
 
         req_level, unlock_info = self._resolve_live_target_ceiling(allow_nebula, requested_cap)
         if not unlock_info["castle_unlocked"]:
@@ -750,7 +766,13 @@ class HuntMonstersTask(MarchManagerTask):
                         current_level = max_unlocked
                         continue
 
-                if auto_downgrade and rec_lv > 0 and rec_lv < current_level:
+                # احترام الحد الأدنى المختار من المستخدم إذا كان مفتوحاً بالفعل؛ أما إذا كان أعلى من السقف المفتوح فيعامل كصعود تلقائي
+                eff_floor_for_downgrade = (
+                    requested_min
+                    if (requested_min is not None and requested_min <= base_target_level)
+                    else 1
+                )
+                if auto_downgrade and rec_lv >= eff_floor_for_downgrade and rec_lv < current_level:
                     self.log(
                         f"📉 [صيد الوحوش] لا يمكن قتل مستوى {current_level} بشكل مؤكد — "
                         f"نزول تلقائي إلى المستوى الموصى به: {rec_lv}."
@@ -797,7 +819,19 @@ class HuntMonstersTask(MarchManagerTask):
             # 6) البحث عن أفضل وحش بالبروتوكول الرسمي المطابق لمستوى الهدف (1..40 عادي | 41..50 سحابي)
             eff_monster_type = self._protocol_monster_type_for_level(current_level)
             eff_type_label = self._monster_type_label(eff_monster_type)
-            target = await self._call_search_best_monster(monster_type=eff_monster_type, level=current_level)
+            eff_search_min: Optional[int] = None
+            if requested_min is not None:
+                if requested_min >= current_level:
+                    # الحد الأدنى المطلوب أعلى من السقف المفتوح/المتاح حالياً → صيد أعلى مستوى مفتوح للصعود التلقائي
+                    eff_search_min = current_level
+                else:
+                    proto_floor = 41 if eff_monster_type == "nebula" else 1
+                    eff_search_min = max(proto_floor, requested_min)
+            target = await self._call_search_best_monster(
+                monster_type=eff_monster_type,
+                level=current_level,
+                search_min_level=eff_search_min,
+            )
             if not target:
                 stop_reason = f"لم يتم العثور على وحش ({eff_type_label}) مستوى {current_level} على الخريطة — إيقاف الصيد."
                 break

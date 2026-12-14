@@ -97,6 +97,7 @@ ALLOWED_CONTROLLERS: FrozenSet[str] = frozenset({
     "heroEquipAgCtrl",
     "runeForgeAgCtrl",
     "allianceTreasureCtrl",
+    "allianceHuntingCtrl",
     "cumulateRewardData",
     "fieldShopCtrl",
     "PveBattleCtrl",
@@ -1028,6 +1029,9 @@ class LiveMemoryEngine:
         "MAIL": ("_handle_notify_mail", ("mailCtrl",), True),
         "NOTIFY_MAIL": ("_handle_notify_mail", ("mailCtrl",), True),
         "NOTIFY_MAIL_UPDATE": ("_handle_notify_mail", ("mailCtrl",), True),
+        "426": ("_handle_notify_alliance_hunting", ("allianceHuntingCtrl",), True),
+        "ALLIANCE_HUNTING": ("_handle_notify_alliance_hunting", ("allianceHuntingCtrl",), True),
+        "NOTIFY_ALLIANCE_HUNTING": ("_handle_notify_alliance_hunting", ("allianceHuntingCtrl",), True),
     }
 
     def ingest_packet_with_report(
@@ -1155,6 +1159,15 @@ class LiveMemoryEngine:
                         controller_status = "merged"
                 except Exception as exc:
                     errors.append(f"cmd_2056_handling: {exc}")
+
+            if not is_err_packet and cmd in ("2074", "onemt_2074"):
+                try:
+                    if self._handle_cmd_2074(subcmd, packet):
+                        if "allianceHuntingCtrl" not in merged_controllers:
+                            merged_controllers.append("allianceHuntingCtrl")
+                        controller_status = "merged"
+                except Exception as exc:
+                    errors.append(f"cmd_2074_handling: {exc}")
 
             if cmd in ("2015", "onemt_2015") and subcmd == "5" and str(raw_err or "").strip() == "620011":
                 try:
@@ -1679,6 +1692,53 @@ class LiveMemoryEngine:
             if "rank" in rsp and rsp["rank"] is not None:
                 slot["myRank"] = rsp["rank"]
                 updated = True
+
+        return updated
+
+    def _handle_cmd_2074(self, sub_s: str, packet: Dict[str, Any]) -> bool:
+        """
+        Synchronizes CMD 2074 responses into init_data['allianceHuntingCtrl'],
+        matching allianceHuntCtrl.lua (reqChallengeRsp=1, reqBuyRsp=3, reqExitRsp=5).
+        """
+        rsp = packet.get("rspdata")
+        if not isinstance(rsp, dict):
+            return False
+
+        ctrl = self.init_data.get("allianceHuntingCtrl")
+        if not isinstance(ctrl, dict):
+            ctrl = {}
+            self.init_data["allianceHuntingCtrl"] = ctrl
+
+        updated = False
+        if sub_s == "1":
+            if "roundData" in rsp:
+                ctrl["curRoundData"] = rsp["roundData"]
+                updated = True
+            if "generateSet" in rsp:
+                ctrl["generateSet"] = rsp["generateSet"]
+                updated = True
+        elif sub_s == "3":
+            if "shopData" in rsp:
+                ctrl["shopData"] = rsp["shopData"]
+                updated = True
+            if rsp.get("huntingPoint") is not None:
+                ctrl["huntingPoint"] = rsp["huntingPoint"]
+                updated = True
+        elif sub_s == "5":
+            if "guideHistory" in rsp:
+                ctrl["guideHistory"] = rsp["guideHistory"]
+                updated = True
+            if "todayHuntingPoint" in rsp:
+                ctrl["todayHuntingPoint"] = rsp["todayHuntingPoint"]
+                updated = True
+            if rsp.get("challengeTimes") is not None:
+                ctrl["challengeTimes"] = rsp["challengeTimes"]
+                updated = True
+            if rsp.get("huntingPoint") is not None:
+                ctrl["huntingPoint"] = rsp["huntingPoint"]
+                updated = True
+            ctrl["curRoundData"] = None
+            updated = True
 
         return updated
 
@@ -3298,6 +3358,58 @@ class LiveMemoryEngine:
                 smart_deep_merge(arena, rdata, in_place=True)
                 keys.extend(list(rdata.keys())[:3])
         return {"ctrl": "playerArenaCtrl", "updated": bool(keys), "keys": keys}
+
+    def _handle_notify_alliance_hunting(self, notify_data: Any) -> Dict[str, Any]:
+        """
+        Synchronizes NOTIFY_ALLIANCE_HUNTING (CMD 1009 / SUBCMD 426) into
+        init_data['allianceHuntingCtrl'], matching allianceHuntCtrl.lua noitfyDataRsp.
+        """
+        ctrl = self.init_data.get("allianceHuntingCtrl")
+        if not isinstance(ctrl, dict):
+            ctrl = {}
+            self.init_data["allianceHuntingCtrl"] = ctrl
+
+        items = notify_data if isinstance(notify_data, list) else ([notify_data] if isinstance(notify_data, dict) else [])
+        keys: List[str] = []
+        for msg in items:
+            if not isinstance(msg, dict):
+                continue
+            ntype = str(msg.get("type") or "")
+            ndata = msg.get("data")
+            if not isinstance(ndata, dict):
+                continue
+
+            if ntype == "huntingEnd":
+                if "newRoundData" in ndata:
+                    ctrl["curRoundData"] = ndata["newRoundData"]
+                    keys.append("curRoundData")
+                if "todayHuntingPoint" in ndata:
+                    ctrl["todayHuntingPoint"] = ndata["todayHuntingPoint"]
+                    keys.append("todayHuntingPoint")
+                if "guideHistory" in ndata:
+                    ctrl["guideHistory"] = ndata["guideHistory"]
+                    keys.append("guideHistory")
+                if ndata.get("challengeTimes") is not None:
+                    ctrl["challengeTimes"] = ndata["challengeTimes"]
+                    keys.append("challengeTimes")
+                if ndata.get("huntingPoint") is not None:
+                    ctrl["huntingPoint"] = ndata["huntingPoint"]
+                    keys.append("huntingPoint")
+            elif ntype == "dailyRefresh":
+                for field in ("challengeTimes", "guideHistory", "todayHuntingPoint"):
+                    if ndata.get(field) is not None:
+                        ctrl[field] = ndata[field]
+                        keys.append(field)
+            elif ntype == "huntingPoint":
+                if ndata.get("huntingPoint") is not None:
+                    ctrl["huntingPoint"] = ndata["huntingPoint"]
+                    keys.append("huntingPoint")
+            elif ntype == "refreshShop":
+                if "shopData" in ndata:
+                    ctrl["shopData"] = ndata["shopData"]
+                    keys.append("shopData")
+
+        return {"ctrl": "allianceHuntingCtrl", "updated": bool(keys), "keys": keys}
 
     def _handle_notify_mail(self, notify_data: Any) -> Dict[str, Any]:
         """

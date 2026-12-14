@@ -5,17 +5,18 @@ import { useTranslation } from 'react-i18next'
 import {
   ShieldCheck, Globe, RefreshCw, Zap, CheckCircle2,
   XCircle, Server, ChevronDown, ChevronUp,
-  ArrowRightLeft, Check, Sparkles, Ban, RotateCcw
+  ArrowRightLeft, Check, Sparkles, Ban, RotateCcw, Download, Shuffle, AlertTriangle
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import {
   getAdminProxies,
   testAdminProxy,
+  syncAdminProxies,
   toggleAdminNetworkMode,
   type NetworkMode,
 } from '../lib/botApi'
 import toast from 'react-hot-toast'
-import { ProxyLookupPanel, ProxyMoveModal, type MoveTarget } from '../components/admin/ProxyManualTools'
+import { ProxyLookupPanel, ProxyMoveModal, ProxyRebalanceModal, type MoveTarget } from '../components/admin/ProxyManualTools'
 import { WebshareAccountsPanel } from '../components/admin/WebshareAccountsPanel'
 
 // حفظ نتائج الفحص وحالة البطاقات الموسعة في الذاكرة لمنع فقدانها عند التنقل بين صفحات لوحة التحكم
@@ -29,6 +30,8 @@ export function AdminProxiesPage() {
   const [expandedIps, setExpandedIps] = useState<Set<string>>(() => new Set(_persistedExpandedIps))
   const [selectedIps, setSelectedIps] = useState<Set<string>>(() => new Set())
   const [moveTarget, setMoveTarget] = useState<MoveTarget | null>(null)
+  const [showRebalanceModal, setShowRebalanceModal] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const qc = useQueryClient()
 
   // Toggle Modal State
@@ -64,6 +67,7 @@ export function AdminProxiesPage() {
   const totalUsers = data?.total_bound_users || 0
   const residentialCount = data?.residential_count || 0
   const freeCount = data?.free_count || 0
+  const weakConflictsTotal = data?.weak_kingdom_conflicts_total || 0
   const serverIp = data?.server_ip || ''
 
   const toggleSelectIp = (ip: string) => {
@@ -131,6 +135,63 @@ export function AdminProxiesPage() {
       toast.error(err?.message || t('admin.proxies.modal.toggleError'))
     } finally {
       setIsToggling(false)
+    }
+  }
+
+  const handleSyncWebshare = async () => {
+    setSyncing(true)
+    try {
+      const res = await syncAdminProxies(true)
+      const added = res.added_ips?.length || 0
+      const removed = res.removed_ips?.length || 0
+
+      if (removed > 0) {
+        for (const oldIp of res.removed_ips) {
+          delete _persistedTestResults[oldIp]
+        }
+        setTestResults(prev => {
+          const next = { ...prev }
+          for (const oldIp of res.removed_ips) delete next[oldIp]
+          return next
+        })
+        setSelectedIps(prev => {
+          const next = new Set(prev)
+          for (const oldIp of res.removed_ips) next.delete(oldIp)
+          return next
+        })
+      }
+
+      if (added > 0 && res.held_new_as_drained) {
+        toast.success(
+          removed > 0
+            ? t('admin.proxies.sync.successAddedStandby', { added, removed })
+            : t('admin.proxies.sync.successAddedStandbyOnly', { added }),
+          { duration: 5500 }
+        )
+      } else if (added > 0 && res.active_pool_guard_triggered) {
+        toast.success(t('admin.proxies.sync.successAddedActiveGuard', { added }), { duration: 5500 })
+      } else if (added > 0) {
+        toast.success(t('admin.proxies.sync.successAddedActive', { added }))
+      } else if (removed > 0) {
+        toast.success(t('admin.proxies.sync.successRemovedOnly', { removed }))
+      } else if ((res.other_pool_added_count || 0) > 0 || (res.other_pool_removed_count || 0) > 0) {
+        toast.success(t('admin.proxies.sync.successOtherPool'))
+      } else {
+        toast.success(t('admin.proxies.sync.noChanges'))
+      }
+
+      if (res.orphaned_migrated > 0) {
+        toast(t('admin.proxies.sync.orphanedMigrated', { count: res.orphaned_migrated }), { icon: '⚠️', duration: 6000 })
+      }
+      if ((res.running_count || 0) > 0) {
+        toast(t('admin.proxies.manage.runningNotice', { count: res.running_count }), { icon: '⚠️', duration: 6000 })
+      }
+
+      await qc.invalidateQueries({ queryKey: ['admin'] })
+    } catch (err: any) {
+      toast.error(err?.message || t('admin.proxies.sync.error'))
+    } finally {
+      setSyncing(false)
     }
   }
 
@@ -254,6 +315,37 @@ export function AdminProxiesPage() {
             </div>
 
             <button
+              type="button"
+              onClick={() => setShowRebalanceModal(true)}
+              disabled={activeProxiesCount < 2}
+              title={t('admin.proxies.rebalance.tooltip')}
+              className="flex items-center gap-1.5 bg-amber-500/10 disabled:opacity-50 shadow-xs px-3 py-2 border border-amber-500/30 rounded-xl font-bold text-amber-700 dark:text-amber-300 text-xs cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Shuffle size={13} />
+              <span>{t('admin.proxies.rebalance.btn')}</span>
+              {weakConflictsTotal > 0 && (
+                <span className="bg-amber-500/20 px-1.5 rounded-md font-mono text-[10px]">
+                  {weakConflictsTotal}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSyncWebshare}
+              disabled={syncing}
+              title={t('admin.proxies.sync.tooltip')}
+              className="flex items-center gap-1.5 bg-emerald-500/10 disabled:opacity-55 shadow-xs px-3 py-2 border border-emerald-500/30 rounded-xl font-bold text-emerald-700 dark:text-emerald-300 text-xs cursor-pointer disabled:cursor-not-allowed"
+            >
+              {syncing ? (
+                <RefreshCw size={13} className="animate-spin text-emerald-500" />
+              ) : (
+                <Download size={13} />
+              )}
+              <span>{syncing ? t('admin.proxies.sync.syncing') : t('admin.proxies.sync.btn')}</span>
+            </button>
+
+            <button
               onClick={() => refetch()}
               disabled={refreshing}
               className="flex items-center gap-1.5 bg-slate-100 dark:bg-white/5 shadow-xs px-3 py-2 border border-slate-200 dark:border-white/10 rounded-xl font-semibold text-slate-700 dark:text-slate-200 text-xs cursor-pointer"
@@ -353,6 +445,13 @@ export function AdminProxiesPage() {
               setSelectedIps(new Set())
               qc.invalidateQueries({ queryKey: ['admin'] })
             }}
+          />
+        )}
+
+        {showRebalanceModal && (
+          <ProxyRebalanceModal
+            onClose={() => setShowRebalanceModal(false)}
+            onDone={() => qc.invalidateQueries({ queryKey: ['admin'] })}
           />
         )}
 
@@ -476,6 +575,14 @@ export function AdminProxiesPage() {
               const isDrained = Boolean(p.is_drained)
               const isSelected = !isDrained && selectedIps.has(p.ip)
               const isResidentialCard = p.type === 'residential' || (!p.type && isResidentialMode)
+              const overlaps = p.weak_kingdom_overlaps || []
+              const hasSharedSubnet = Boolean(p.shared_subnet24)
+              const densityBarClass = count > 25 ? 'bg-rose-500' : count > 15 ? 'bg-amber-500' : 'bg-emerald-500'
+              const densityTextClass = count > 25
+                ? 'text-rose-600 dark:text-rose-400'
+                : count > 15
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-emerald-600 dark:text-emerald-400'
 
               return (
                 <div
@@ -534,18 +641,45 @@ export function AdminProxiesPage() {
                       </div>
                     )}
 
-                    {/* Castles count badge & progress bar */}
+                    {/* Health indicators: shown ONLY when a real risk exists (weak-kingdom overlap or shared /24) */}
+                    {(overlaps.length > 0 || hasSharedSubnet) && (
+                      <div className="flex flex-wrap items-center gap-1.5 mb-2.5 text-[11px]">
+                        {overlaps.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 bg-amber-500/10 px-2 py-1 border border-amber-500/25 rounded-lg text-amber-700 dark:text-amber-300">
+                            <AlertTriangle size={12} className="shrink-0" />
+                            <span className="font-semibold">{t('admin.proxies.card.weakOverlapLabel')}:</span>
+                            {overlaps.slice(0, 2).map(ov => (
+                              <span key={ov.kingdom} className="bg-amber-500/15 px-1 rounded font-mono font-bold text-[10px]" dir="ltr">
+                                K{ov.kingdom} ×{ov.count}
+                              </span>
+                            ))}
+                            {overlaps.length > 2 && <span className="font-mono text-[10px]">+{overlaps.length - 2}</span>}
+                          </div>
+                        )}
+                        {hasSharedSubnet && (
+                          <span
+                            title={t('admin.proxies.card.sharedSubnetTooltip', { peers: (p.subnet24_peers || []).join(', ') })}
+                            className="flex items-center gap-1 bg-rose-500/10 px-2 py-1 border border-rose-500/25 rounded-lg font-semibold text-rose-700 dark:text-rose-300"
+                          >
+                            <AlertTriangle size={11} className="shrink-0" />
+                            <span>{t('admin.proxies.card.sharedSubnetBadge')}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Castles count badge & density-colored progress bar */}
                     <div className="bg-slate-50 dark:bg-white/5 mb-3 p-3 border border-slate-200/60 dark:border-white/5 rounded-xl">
                       <div className="flex justify-between items-center mb-1.5 text-xs">
                         <span className="font-medium text-slate-500 dark:text-slate-400">{t('admin.proxies.card.castlesLabel')}</span>
-                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                        <span className={`font-mono font-bold ${densityTextClass}`}>
                           {count}
                         </span>
                       </div>
                       <div className="bg-slate-200 dark:bg-white/10 rounded-full w-full h-1.5 overflow-hidden">
                         <div
-                          className="bg-emerald-500 rounded-full h-full transition-all"
-                          style={{ width: `${Math.min(100, (count / 50) * 100)}%` }}
+                          className={`${densityBarClass} rounded-full h-full transition-all`}
+                          style={{ width: `${Math.min(100, (count / 35) * 100)}%` }}
                         />
                       </div>
                     </div>

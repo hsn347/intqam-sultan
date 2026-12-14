@@ -20,6 +20,7 @@ from tasks.material_synthesis import MaterialSynthesisTask
 from tasks.forge_equipment import ForgeEquipmentTask
 from tasks.cure_wounded import CureWoundedTask
 from tasks.alliance import AllianceTask
+from tasks.alliance_hunt import AllianceHuntTask
 from tasks.war_medal import WarMedalTask
 from tasks.daily_train import DailyTrainTask
 from tasks.building import BuildingTask
@@ -56,6 +57,7 @@ __all__ = [
     "ForgeEquipmentTask",
     "CureWoundedTask",
     "AllianceTask",
+    "AllianceHuntTask",
     "WarMedalTask",
     "ArenaTask",
     "HeroTrialTask",

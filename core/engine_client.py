@@ -38,7 +38,7 @@ _INTERNAL_SECRET_FILE = os.path.join(_ROOT_DIR, ".internal_secret")
 
 GRADUAL_DELAY_MIN_SEC: float = 10.0
 GRADUAL_DELAY_MAX_SEC: float = 15.0
-LOG_BUFFER_MAXLEN: int = 250
+LOG_BUFFER_MAXLEN: int = 1000
 
 
 def resolve_internal_secret() -> str:
@@ -236,6 +236,12 @@ def execute_proxy_action_sync(action: str, payload: Optional[Dict[str, Any]] = N
             proxy_ip=str(p.get("proxy_ip", "") or "").strip() or None,
             proxy_index=p.get("proxy_index"),
         )
+    if action == "rebalance":
+        return proxy_pkg.rebalance_proxies(
+            scope=str(p.get("scope", "stopped") or "stopped"),
+            dry_run=bool(p.get("dry_run", True)),
+            running_emails=p.get("running_emails") or [],
+        )
     if action == "unbind_castle":
         return proxy_pkg.unbind_castle(str(p.get("castle_email", "") or ""))
     if action == "unbind_user":
@@ -251,6 +257,10 @@ def execute_proxy_action_sync(action: str, payload: Optional[Dict[str, Any]] = N
         return proxy_pkg.delete_webshare_account(str(p.get("account_id", "") or ""))
     if action == "activate_webshare_account":
         return proxy_pkg.activate_webshare_account(str(p.get("account_id", "") or ""))
+    if action == "sync_proxies":
+        return proxy_pkg.sync_proxies_from_webshare(
+            hold_new_as_drained=bool(p.get("hold_new_as_drained", True)),
+        )
     if action == "get_network_mode":
         st = proxy_pkg.proxy_status()
         return {
@@ -278,6 +288,13 @@ async def execute_proxy_action(action: str, payload: Optional[Dict[str, Any]] = 
         import proxy as proxy_pkg
         p = payload or {}
         return await proxy_pkg.test_single_proxy(str(p.get("proxy_url", "") or "").strip())
+    if action == "sync_proxies":
+        import proxy as proxy_pkg
+        p = payload or {}
+        return await asyncio.to_thread(
+            proxy_pkg.sync_proxies_from_webshare,
+            bool(p.get("hold_new_as_drained", True)),
+        )
     return execute_proxy_action_sync(action, payload)
 
 
@@ -415,12 +432,76 @@ class EngineRuntime:
 
     @staticmethod
     def _interleave_shuffle(castles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        """
+        خلط وتناوب ذكي للإقلاع التدريجي (Proxy Round-Robin + Kingdom/User Interleaving):
+          1. يجمّع القلاع حسب البروكسي (proxy_index) بحيث لا تقلع قلعتان متتاليتان على نفس البروكسي أبداً
+             (مع 10 بروكسيات × 10-15ث = ~دقيقتين بين كل قلعة وأخرى على نفس البروكسي تلقائياً).
+          2. داخل كل بروكسي يفرّق الممالك والمستخدمين بالتناوب حتى لا تتتابع قلعتان من نفس المملكة أو المالك.
+          3. في النمط المباشر أو للقلاع غير المربوطة، يتراجع تلقائياً للتناوب حسب المستخدم.
+        """
+        if len(castles) <= 1:
+            return list(castles)
+
+        prof_by_email: Dict[str, Dict[str, Any]] = {}
+        try:
+            for p in db.get_all_castles_proxy_profile():
+                prof_by_email[p["email"]] = p
+        except Exception:
+            pass
+
+        total_proxies = 0
+        try:
+            import proxy as proxy_pkg
+            if proxy_pkg.is_proxy_enabled():
+                total_proxies = len(proxy_pkg.get_proxy_ips() or [])
+        except Exception:
+            pass
+
+        def _round_robin_groups(items: List[Dict[str, Any]], key_fn) -> List[Dict[str, Any]]:
+            sub: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            for it in items:
+                sub[key_fn(it)].append(it)
+            for grp in sub.values():
+                random.shuffle(grp)
+            qs = list(sub.values())
+            random.shuffle(qs)
+            out: List[Dict[str, Any]] = []
+            while qs:
+                for q in qs:
+                    if q:
+                        out.append(q.pop(0))
+                qs = [q for q in qs if q]
+            return out
+
+        proxy_buckets: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for c in castles:
-            groups[str(c.get("user_id") or "unknown")].append(c)
-        for g in groups.values():
-            random.shuffle(g)
-        queues = list(groups.values())
+            em = str(c.get("email") or "").strip().lower()
+            prof = prof_by_email.get(em) or {}
+            raw_idx = prof.get("proxy_index")
+            if raw_idx is None:
+                raw_idx = c.get("proxy_index")
+            try:
+                pidx = int(raw_idx) if raw_idx is not None else -1
+            except (TypeError, ValueError):
+                pidx = -1
+
+            if pidx >= 0 and total_proxies > 0:
+                bkey = f"p:{pidx % total_proxies}"
+            elif pidx >= 0:
+                bkey = f"p:{pidx}"
+            else:
+                bkey = f"u:{str(c.get('user_id') or prof.get('user_id') or 'unknown')}"
+            proxy_buckets[bkey].append(c)
+
+        # داخل كل بروكسي: تناوب بين الممالك (أو المستخدمين إذا كانت المملكة غير معروفة)
+        def _inner_key(c: Dict[str, Any]) -> str:
+            em = str(c.get("email") or "").strip().lower()
+            prof = prof_by_email.get(em) or {}
+            k_id = str(prof.get("kingdom_id") or c.get("kingdom_id") or "").strip()
+            uid = str(c.get("user_id") or prof.get("user_id") or "unknown").strip()
+            return f"k:{k_id}" if k_id else f"u:{uid}"
+
+        queues = [_round_robin_groups(grp, _inner_key) for grp in proxy_buckets.values()]
         random.shuffle(queues)
         result: List[Dict[str, Any]] = []
         while queues:
@@ -1610,12 +1691,16 @@ class RemoteEngineClient:
         return res
 
     async def proxy_call(self, action: str, payload: Optional[Dict[str, Any]] = None) -> Any:
-        timeout = 30.0 if action in ("test_single", "activate_webshare_account", "set_network_mode") else 15.0
+        timeout = 45.0 if action == "sync_proxies" else (
+            30.0 if action in ("test_single", "activate_webshare_account", "set_network_mode") else 15.0
+        )
         res = await self._req("POST", f"/internal/engine/proxy/{action}", payload or {}, timeout=timeout)
         return res.get("result")
 
     def proxy_call_sync(self, action: str, payload: Optional[Dict[str, Any]] = None) -> Any:
-        timeout = 30.0 if action in ("test_single", "activate_webshare_account", "set_network_mode") else 15.0
+        timeout = 45.0 if action == "sync_proxies" else (
+            30.0 if action in ("test_single", "activate_webshare_account", "set_network_mode") else 15.0
+        )
         res = self._req_sync("POST", f"/internal/engine/proxy/{action}", payload or {}, timeout=timeout)
         return res.get("result")
 

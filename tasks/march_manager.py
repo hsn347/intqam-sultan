@@ -1581,6 +1581,7 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         retry_delay_range: Tuple[float, float] = (1.8, 3.8),
         reserve_found: bool = True,
         respect_unlock_cap: bool = True,
+        search_min_level: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         البحث الرسمي الموحّد عن الوحوش (العادية أو وحوش معركة السحاب):
@@ -1700,9 +1701,18 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
         seen_coords: Set[Tuple[int, int]] = set()
         total_attempts = 0
 
-        for lv in range(start_level, min_lv - 1, -1):
+        # إذا مُرّر search_min_level صراحةً وكان أقل من start_level، نرسل طلب بحث نطاق واحد مطابقاً لـ worldMapMonsterSearch.lua
+        if search_min_level is not None:
+            floor_bound = 41 if m_mode == "nebula" else 1
+            eff_range_min = max(floor_bound, min(start_level, self._safe_int(search_min_level, start_level)))
+            level_windows: List[Tuple[int, int]] = [(eff_range_min, start_level)]
+        else:
+            level_windows = [(lv_i, lv_i) for lv_i in range(start_level, min_lv - 1, -1)]
+
+        for win_min, win_max in level_windows:
             if failed_attempts >= max_fails:
                 break
+            lv = win_max
 
             for attempt in range(1, max_tries + 1):
                 if failed_attempts >= max_fails:
@@ -1716,16 +1726,16 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                     subcmd = "9"
                     payload: Dict[str, Any] = {
                         "mapType": 56,
-                        "minlv": lv,
-                        "maxlv": lv,
+                        "minlv": win_min,
+                        "maxlv": win_max,
                         "research": is_new_search,
                     }
                 else:
                     # الوحوش العادية: CMD 2083/1 (REQ_SEARCH_MONSTER)
                     subcmd = "1"
                     payload = {
-                        "minLv": lv,
-                        "maxLv": lv,
+                        "minLv": win_min,
+                        "maxLv": win_max,
                         "posx": cx,
                         "posy": cy,
                         "research": is_new_search,
@@ -1788,12 +1798,17 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                             break
                         continue
 
-                self.log(f"✅ [بحث {ar_label}] تم اختيار هدف مستوى {lv} في ({tx}, {ty}) | المسافة: {dist:.1f}")
+                actual_lv = self._safe_int(inner.get("lv", inner.get("level")), lv)
+                if actual_lv <= 0:
+                    actual_lv = lv
+                server_instance_id = str(inner.get("id") or inner.get("instanceId") or "").strip()
+                server_npc_id = self._safe_int(inner.get("objId", inner.get("npcId", inner.get("npc_id"))), 0)
+                self.log(f"✅ [بحث {ar_label}] تم اختيار هدف مستوى {actual_lv} في ({tx}, {ty}) | المسافة: {dist:.1f}")
                 target_info = {
                     "target_type": exclude_type,
                     "monster_type": m_mode,
                     "monster_label": ar_label,
-                    "level": lv,
+                    "level": actual_lv,
                     "x": tx,
                     "y": ty,
                     "target_id": target_id,
@@ -1802,10 +1817,14 @@ class MarchManagerTask(MarchSafetyMixin, BaseTask):
                     "castle_pos": {"x": cx, "y": cy},
                     "max_can_kill_level": max_can_kill,
                 }
+                if server_instance_id:
+                    target_info["instance_id"] = server_instance_id
+                if server_npc_id > 0:
+                    target_info["npc_id"] = server_npc_id
                 return {
                     "success": True,
                     "code": "OK",
-                    "message": f"تم العثور على ({ar_label}) مستوى {lv} في ({tx}, {ty}) على مسافة {dist:.1f}.",
+                    "message": f"تم العثور على ({ar_label}) مستوى {actual_lv} في ({tx}, {ty}) على مسافة {dist:.1f}.",
                     "target": target_info,
                     "monster": target_info,
                     "attempts_used": total_attempts,

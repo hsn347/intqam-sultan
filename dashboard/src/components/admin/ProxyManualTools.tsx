@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
-import { Search, X, ArrowRightLeft, Check, RefreshCw, Unlink, Users, AlertTriangle, RotateCcw, Ban } from 'lucide-react'
+import { Search, X, ArrowRightLeft, Check, RefreshCw, Unlink, Users, AlertTriangle, RotateCcw, Ban, Shuffle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   lookupAdminProxyCastles,
@@ -11,9 +11,12 @@ import {
   drainAdminProxies,
   restoreAdminProxy,
   unbindAdminProxy,
+  rebalanceAdminProxies,
   type ProxyCardInfo,
   type ProxyLookupItem,
   type ProxyOpResult,
+  type ProxyRebalanceScope,
+  type ProxyRebalanceResult,
 } from '../../lib/botApi'
 
 export type MoveTarget =
@@ -354,5 +357,196 @@ export function ProxyLookupPanel({
         </div>
       )}
     </div>
+  )
+}
+
+// ─── Surgical Smart Rebalance modal (Preview -> Confirm) ───────
+export function ProxyRebalanceModal({
+  onClose,
+  onDone,
+}: {
+  onClose: () => void
+  onDone: () => void
+}) {
+  const { t, i18n } = useTranslation()
+  const [scope, setScope] = useState<ProxyRebalanceScope>('stopped')
+  const [preview, setPreview] = useState<ProxyRebalanceResult | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [applying, setApplying] = useState(false)
+  const [errMsg, setErrMsg] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    setErrMsg('')
+    rebalanceAdminProxies(scope, true)
+      .then(res => {
+        if (active) setPreview(res)
+      })
+      .catch((err: any) => {
+        if (active) setErrMsg(err?.message || t('admin.proxies.rebalance.error'))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [scope, t])
+
+  const handleApply = async () => {
+    setApplying(true)
+    try {
+      const res = await rebalanceAdminProxies(scope, false)
+      toast.success(t('admin.proxies.rebalance.success', { count: res.moved }))
+      if (res.running_count > 0) {
+        toast(t('admin.proxies.manage.runningNotice', { count: res.running_count }), { icon: '⚠️', duration: 6000 })
+      }
+      onDone()
+      onClose()
+    } catch (err: any) {
+      toast.error(err?.message || t('admin.proxies.rebalance.error'))
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  const scopes: { id: ProxyRebalanceScope; label: string }[] = [
+    { id: 'stopped', label: t('admin.proxies.rebalance.scopeStopped') },
+    { id: 'weak_conflicts', label: t('admin.proxies.rebalance.scopeWeak') },
+    { id: 'all', label: t('admin.proxies.rebalance.scopeAll') },
+  ]
+
+  return createPortal(
+    <div className="z-[100] fixed inset-0 flex justify-center items-center bg-black/65 p-4" onClick={applying ? undefined : onClose}>
+      <div
+        className="space-y-3.5 bg-white dark:bg-[#0c140f] shadow-2xl p-5 border border-slate-200 dark:border-emerald-500/30 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto"
+        dir={i18n.dir()}
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="flex justify-between items-start gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="bg-emerald-500/10 p-2.5 border border-emerald-500/20 rounded-xl text-emerald-600 shrink-0">
+              <Shuffle size={18} />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 dark:text-white text-base">{t('admin.proxies.rebalance.title')}</h3>
+              <p className="text-slate-500 dark:text-slate-400 text-xs">{t('admin.proxies.rebalance.subtitle')}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} disabled={applying} className="p-1.5 rounded-lg text-slate-400 cursor-pointer">
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5 bg-slate-100 dark:bg-white/5 p-1 border border-slate-200/70 dark:border-white/10 rounded-xl text-xs">
+          {scopes.map(sc => (
+            <button
+              key={sc.id}
+              type="button"
+              disabled={applying}
+              onClick={() => setScope(sc.id)}
+              className={`flex-1 py-1.5 px-2.5 rounded-lg font-bold cursor-pointer ${
+                scope === sc.id
+                  ? 'bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              {sc.label}
+            </button>
+          ))}
+        </div>
+
+        {loading ? (
+          <div className="flex justify-center items-center gap-2 py-8 text-emerald-500 text-xs">
+            <RefreshCw size={15} className="animate-spin" />
+            <span>{t('admin.proxies.loading')}</span>
+          </div>
+        ) : errMsg ? (
+          <div className="bg-rose-500/10 p-3 border border-rose-500/25 rounded-xl text-rose-600 dark:text-rose-400 text-xs">
+            {errMsg}
+          </div>
+        ) : preview ? (
+          <div className="space-y-3">
+            <div className="gap-2 grid grid-cols-2 sm:grid-cols-4 text-center">
+              <div className="bg-slate-50 dark:bg-white/5 p-2 border border-slate-200/60 dark:border-white/10 rounded-xl">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">{t('admin.proxies.rebalance.weakConflicts')}</div>
+                <div className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white text-sm" dir="ltr">
+                  {preview.before.weak_kingdom_conflicts} → <span className="text-emerald-600 dark:text-emerald-400">{preview.after.weak_kingdom_conflicts}</span>
+                </div>
+              </div>
+              <div className="bg-slate-50 dark:bg-white/5 p-2 border border-slate-200/60 dark:border-white/10 rounded-xl">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">{t('admin.proxies.rebalance.subnet24Conflicts')}</div>
+                <div className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white text-sm" dir="ltr">
+                  {preview.before.subnet24_weak_conflicts} → <span className="text-emerald-600 dark:text-emerald-400">{preview.after.subnet24_weak_conflicts}</span>
+                </div>
+              </div>
+              <div className="bg-slate-50 dark:bg-white/5 p-2 border border-slate-200/60 dark:border-white/10 rounded-xl">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">{t('admin.proxies.rebalance.kingdomConflicts')}</div>
+                <div className="mt-0.5 font-mono font-bold text-slate-900 dark:text-white text-sm" dir="ltr">
+                  {preview.before.kingdom_conflicts} → <span className="text-emerald-600 dark:text-emerald-400">{preview.after.kingdom_conflicts}</span>
+                </div>
+              </div>
+              <div className="bg-slate-50 dark:bg-white/5 p-2 border border-slate-200/60 dark:border-white/10 rounded-xl">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">{t('admin.proxies.rebalance.movesCount')}</div>
+                <div className="mt-0.5 font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">
+                  {preview.moved}
+                </div>
+              </div>
+            </div>
+
+            {preview.moved === 0 ? (
+              <div className="bg-emerald-500/10 p-3 border border-emerald-500/20 rounded-xl font-medium text-emerald-700 dark:text-emerald-300 text-xs text-center">
+                {t('admin.proxies.rebalance.alreadyOptimal')}
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1 bg-slate-50 dark:bg-black/20 p-2.5 border border-slate-200/60 dark:border-white/10 rounded-xl max-h-48 overflow-y-auto font-mono text-[11px]">
+                  {preview.moves.map(m => (
+                    <div key={m.email} className="flex justify-between items-center gap-2 py-1 border-slate-200/40 dark:border-white/5 border-b last:border-none">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {m.is_running && <span className="bg-amber-500 rounded-full w-1.5 h-1.5 shrink-0" />}
+                        <span className="text-slate-800 dark:text-slate-200 truncate">{m.email}</span>
+                        {m.kingdom_id && <span className="bg-slate-200/70 dark:bg-white/10 px-1 rounded text-[10px] text-slate-600 dark:text-slate-300 shrink-0">K{m.kingdom_id}</span>}
+                        {m.castle_level && <span className="text-[10px] text-slate-400 shrink-0">Lv.{m.castle_level}</span>}
+                      </div>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0" dir="ltr">
+                        {m.from_ip} → <span className="font-bold text-emerald-600 dark:text-emerald-400">{m.to_ip}</span>
+                      </span>
+                    </div>
+                  ))}
+                  {preview.total_moves_previewed > preview.moves.length && (
+                    <div className="pt-1 text-[10px] text-slate-400 text-center">
+                      +{preview.total_moves_previewed - preview.moves.length}
+                    </div>
+                  )}
+                </div>
+
+                {preview.running_count > 0 && (
+                  <div className="flex items-start gap-2 bg-amber-500/10 p-2.5 border border-amber-500/25 rounded-xl text-[11px] text-amber-700 dark:text-amber-300">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    <span>{t('admin.proxies.manage.runningNotice', { count: preview.running_count })}</span>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        ) : null}
+
+        <div className="flex justify-end items-center gap-2 pt-1">
+          <button type="button" onClick={onClose} disabled={applying} className="px-4 py-2 rounded-xl font-bold text-slate-600 dark:text-slate-400 text-xs cursor-pointer">
+            {t('admin.proxies.modal.cancel')}
+          </button>
+          <button
+            type="button"
+            onClick={handleApply}
+            disabled={applying || loading || !preview || preview.moved === 0}
+            className="flex items-center gap-1.5 bg-emerald-600 disabled:opacity-50 shadow-xs px-4 py-2 rounded-xl font-bold text-white text-xs cursor-pointer disabled:cursor-not-allowed"
+          >
+            {applying ? <RefreshCw size={13} className="animate-spin" /> : <Check size={14} />}
+            <span>{t('admin.proxies.rebalance.applyBtn', { count: preview?.moved || 0 })}</span>
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   )
 }

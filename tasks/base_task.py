@@ -4695,10 +4695,11 @@ class BaseTask(ABC):
         self,
         cmd: str,
         subcmd: str,
-        data: Optional[Dict[str, Any]] = None,
+        data: Optional[Any] = None,
         min_delay: float = 0.3,
         max_delay: float = 0.7,
         action: Optional[str] = None,
+        client_data: Any = None,
     ) -> Optional[Dict[str, Any]]:
         """
         إرسال استعلام للبوابة مع تطبيق تأخير بشري ديناميكي عشوائي (Human Jitter)
@@ -4714,11 +4715,15 @@ class BaseTask(ABC):
             jitter = random.uniform(min_delay, max_delay)
             await asyncio.sleep(jitter)
 
+        payload = {} if data is None else data
         try:
             try:
-                res = await self.conn.query(cmd, subcmd, data or {}, action=action)
+                if client_data is not None:
+                    res = await self.conn.query(cmd, subcmd, payload, action=action, client_data=client_data)
+                else:
+                    res = await self.conn.query(cmd, subcmd, payload, action=action)
             except TypeError:
-                res = await self.conn.query(cmd, subcmd, data or {})
+                res = await self.conn.query(cmd, subcmd, payload)
             if not getattr(self.conn, "is_connected", False):
                 self.log(f"⚡ [قاطع الاتصال] انقطع الاتصال بالسيرفر أثناء الاستعلام ({cmd}/{subcmd}) — تفعيل قاطع الاتصال فوراً.")
                 raise ConnectionCircuitBreakerError(f"انقطع الاتصال بالخادم أثناء الاستعلام ({cmd}/{subcmd})")

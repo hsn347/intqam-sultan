@@ -1,0 +1,1438 @@
+{
+  "schema_version": "1.0",
+  "database_name": "Intqam-Sultan Banned Castles Forensic Database",
+  "purpose": "قاعدة بيانات دائمة ومحدَّثة باستمرار لجميع القلاع المحظورة من سيرفر اللعبة (502 Be Sealed / Account Suspended)، تُحفظ فيها كل قلعة محظورة تاريخية أو مكتشفة مستقبلاً حتى بعد حذفها من قاعدة castles.db الحية.",
+  "usage_protocol": {
+    "append_only": true,
+    "update_rule": "عند اكتشاف أي قلعة محظورة جديدة من سيرفر اللعبة، تُضاف كسجل جديد متسلسل في records مع تحديث summary_stats و last_updated_utc.",
+    "security_policy": "يُمنع منعاً باتاً حفظ أي كلمات مرور أو sessionId أو توكنات مصادقة أو بيانات دخول بروكسي داخل هذا الملف.",
+    "distinction_note": "تقتصر هذه القاعدة على حظر سيرفر اللعبة الرسمي (كود 502) ولا تشمل إيقافات مشرف اللوحة (حساب مستخدم محظور إدارياً)."
+  },
+  "last_updated_utc": "2026-12-13T06:36:00Z",
+  "summary_stats": {
+    "total_records": 15,
+    "next_record_id": 16,
+    "max_known_castle_level_banned": 24,
+    "by_wave": {
+      "2026-11-25_early": 1,
+      "2026-11-28_to_29_direct_vps": 4,
+      "2026-12-09_to_11_wave": 7,
+      "2026-12-12_wave": 2,
+      "2026-12-13_wave": 1
+    },
+    "by_ban_reason": {
+      "Too Many Accounts": 14,
+      "Account Suspended": 1
+    },
+    "by_network_mode": {
+      "direct": 5,
+      "residential": 10
+    },
+    "by_proxy_ip": {
+      "direct_vps_no_proxy": 5,
+      "166.0.42.96:6104": 3,
+      "82.21.15.73:6833": 2,
+      "82.21.15.89:6849": 1,
+      "136.0.170.243:6246": 1,
+      "46.203.20.115:6616": 1,
+      "unknown_deleted_before_audit": 2
+    },
+    "by_castle_level_bucket": {
+      "Lv_1_to_15": 9,
+      "Lv_16_to_25": 5,
+      "Lv_26_plus": 0,
+      "unknown": 1
+    },
+    "by_kingdom": {
+      "703": 5,
+      "441": 3,
+      "700": 2,
+      "51": 1,
+      "698": 1,
+      "702": 1,
+      "704": 1,
+      "unknown": 1
+    },
+    "by_device_model": {
+      "V2338A": 3,
+      "CPH2449": 3,
+      "M2102J20SG": 3,
+      "ALT-NX1": 2,
+      "SM-S918B": 1,
+      "2201116SG": 1,
+      "CPH2305": 1,
+      "V2227A": 1
+    },
+    "by_owner_email": {
+      "abraheem161616@gmail.com": 4,
+      "asildjeridi33@gmail.com": 3,
+      "r3b39dz@gmail.com": 2,
+      "momom234f1@gmail.com": 1,
+      "ahmesh.compiuwsd@gmail.com": 1,
+      "ibraboths@gmail.com": 1,
+      "unknown": 3
+    },
+    "by_live_db_status_as_of_2026_12_13": {
+      "sealed_in_live_db": 7,
+      "deleted_or_non_sealed_in_live_db": 8
+    }
+  },
+  "records": [
+    {
+      "record_id": 1,
+      "email": "v8811@gmail.com",
+      "castle_id": null,
+      "castle_name": null,
+      "game_uid": null,
+      "castle_level": null,
+      "lord_level": null,
+      "power": null,
+      "kingdom_id": null,
+      "alliance_name": null,
+      "coordinates": null,
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": null,
+        "email": null
+      },
+      "lifecycle": {
+        "created_at_utc": null,
+        "ban_detected_utc": "2026-11-25T16:44:46Z",
+        "last_seen_db_updated_utc": null,
+        "lifespan_seconds": null,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-11-25_early"
+      },
+      "ban_details": {
+        "code": "502",
+        "seal_type": null,
+        "reason": "Account Suspended",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: تجميد الحساب بسبب نشاط غير طبيعي (Account Suspended)"
+      },
+      "network": {
+        "network_mode": "direct",
+        "proxy_index": -1,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "CPH2449",
+        "os_version": "13",
+        "device_id": "af15d914188b21f5753fc36d42fc87f4",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "47bf37e30141",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-25T16:15:01Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": null,
+        "enabled_tasks": null,
+        "march_subtasks": null,
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": null,
+        "gate_logins": null,
+        "server_errors_before_ban": null,
+        "count_404_kick": null,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "أقدم حظر مسجل في تاريخ السيرفر (قبل تفعيل البروكسيات السكنية)؛ كرر محاولة الدخول عند 17:02:02Z. حُذفت القلعة لاحقاً من castles.db لكن بقيت بصمتها في session_cache."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json",
+        "conversation_transcript:L489"
+      ]
+    },
+    {
+      "record_id": 2,
+      "email": "uytrevnngf@gmail.com",
+      "castle_id": null,
+      "castle_name": "قلعة lord7147638277",
+      "game_uid": "32230906",
+      "castle_level": 9,
+      "lord_level": null,
+      "power": null,
+      "kingdom_id": "441",
+      "alliance_name": null,
+      "coordinates": null,
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "OvHMhynVsOdt6HvIJwwjW4sDTzO2",
+        "email": "asildjeridi33@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-11-27T10:18:07.281042+00:00",
+        "ban_detected_utc": "2026-11-28T23:01:37Z",
+        "last_seen_db_updated_utc": "2026-11-28T23:01:37.341061+00:00",
+        "lifespan_seconds": 132209,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-11-28_to_29_direct_vps"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "direct",
+        "proxy_index": -1,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "SM-S918B",
+        "os_version": "13",
+        "device_id": "d2c10a1ffe673d6e66cd047ee0ddc703",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "4bcf81e6d80b",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-27T10:18:07Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": null,
+        "enabled_tasks": null,
+        "march_subtasks": null,
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": null,
+        "gate_logins": null,
+        "server_errors_before_ban": 3,
+        "count_404_kick": 1,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "وضع direct من IP السيرفر مباشرة بنفس المملكة 441 ورقم UID متجاور مع الشقيقة youcefd396؛ سجل طرد NOTIFY_SERVER_STATUS: kick عند 21:54:14Z، ورفض 2021/2 كود 2005 (x2) و1001/3 كود 1003 (x1) بعد 21:45Z (وسبقها 1018/2 كود 7 قبل إصلاحها)."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json",
+        "conversation_transcript:L479,L489,L500,L550,L579,L580"
+      ]
+    },
+    {
+      "record_id": 3,
+      "email": "youcefd396@gmail.com",
+      "castle_id": "sultan_youcefd396_55bb6d1e",
+      "castle_name": "قلعة lord7147638275",
+      "game_uid": "32230908",
+      "castle_level": 13,
+      "lord_level": 15,
+      "power": 59919,
+      "kingdom_id": "441",
+      "alliance_name": "YcN",
+      "coordinates": {
+        "x": 334,
+        "y": 906
+      },
+      "gate_endpoint": "47.254.141.43:4035",
+      "owner": {
+        "user_id": "OvHMhynVsOdt6HvIJwwjW4sDTzO2",
+        "email": "asildjeridi33@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-11-27T10:18:27.744164+00:00",
+        "ban_detected_utc": "2026-11-28T23:08:21Z",
+        "last_seen_db_updated_utc": "2026-11-28T23:08:21.752907+00:00",
+        "lifespan_seconds": 132593,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-11-28_to_29_direct_vps"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "direct",
+        "proxy_index": -1,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "2201116SG",
+        "os_version": "12",
+        "device_id": "1dd670cab74a25936e04d2bac241a24a",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "d31e9103b5c5",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-27T10:18:27Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 30,
+        "enabled_tasks": null,
+        "march_subtasks": null,
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": null,
+        "gate_logins": null,
+        "server_errors_before_ban": 1,
+        "count_404_kick": 1,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "أُضيفت بعد 20 ثانية من uytrevnngf وفي نفس المملكة 441 وعلى نفس IP السيرفر (direct)؛ طُردت بدخول متزامن (kick) عند 21:58:39Z ثم رفض 1003/2 كود 1010 (x1). لاحقاً في النسخة المحلية 2026-12-06 ظهر user_id=d8GemlnQcJW4d1d5d3J6AYoS6uA2 بحالة pending وإيقاف إداري."
+      },
+      "sources": [
+        "database/castles.db",
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json",
+        "conversation_transcript:L479,L489,L500,L514,L550,L579,L580"
+      ]
+    },
+    {
+      "record_id": 4,
+      "email": "yassine101@gmail.com",
+      "castle_id": null,
+      "castle_name": "قلعة lord7147637829",
+      "game_uid": "32231354",
+      "castle_level": 7,
+      "lord_level": null,
+      "power": null,
+      "kingdom_id": "703",
+      "alliance_name": null,
+      "coordinates": null,
+      "gate_endpoint": "170.33.13.16:4069",
+      "owner": {
+        "user_id": null,
+        "email": "ibraboths@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": null,
+        "ban_detected_utc": "2026-11-28T23:19:22Z",
+        "last_seen_db_updated_utc": null,
+        "lifespan_seconds": null,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-11-28_to_29_direct_vps"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "direct",
+        "proxy_index": -1,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "CPH2449",
+        "os_version": "13",
+        "device_id": "00722ad033c11dc764b54e74cb1777ca",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "0ffcbdb1ffb6",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-27T20:46:54Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": null,
+        "enabled_tasks": null,
+        "march_subtasks": null,
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": null,
+        "gate_logins": null,
+        "server_errors_before_ban": 3,
+        "count_404_kick": 1,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "وضع direct على IP السيرفر؛ طُردت بـ kick عند 2026-11-28T10:50:42Z؛ وفي الدورة الأخيرة سجلت 1045/3 كود 24001 (x1) و1004/2 كود 2005 (x2)؛ حُذفت من اللوحة في 2026-11-29T06:29:05Z."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json",
+        "conversation_transcript:L489,L500,L510,L579,L580"
+      ]
+    },
+    {
+      "record_id": 5,
+      "email": "djousayd@gmail.com",
+      "castle_id": "sultan_djousayd_b86f0b8b",
+      "castle_name": "قلعة lord7147636998",
+      "game_uid": "32232185",
+      "castle_level": 4,
+      "lord_level": null,
+      "power": null,
+      "kingdom_id": "441",
+      "alliance_name": null,
+      "coordinates": {
+        "x": 757,
+        "y": 777
+      },
+      "gate_endpoint": "47.254.141.43:4035",
+      "owner": {
+        "user_id": "OvHMhynVsOdt6HvIJwwjW4sDTzO2",
+        "email": "asildjeridi33@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-11-29T09:50:12Z",
+        "ban_detected_utc": "2026-11-29T15:31:41Z",
+        "last_seen_db_updated_utc": null,
+        "lifespan_seconds": 20489,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-11-28_to_29_direct_vps"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "direct",
+        "proxy_index": -1,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "ALT-NX1",
+        "os_version": "13",
+        "device_id": "fcf8380181df615c158483127bb5f454",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "b0cd48383115",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-29T09:55:22Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": null,
+        "enabled_tasks": null,
+        "march_subtasks": null,
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 8,
+        "gate_logins": 8,
+        "server_errors_before_ban": 10,
+        "count_404_kick": null,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "أُضيفت لنفس مالك uytrevnngf وyoucefd396 في نفس المملكة 441 وعلى IP السيرفر المباشر بعد حظرهما بأقل من 11 ساعة؛ عملت 8 دورات (رفضت 2021/2 كود 2005 x6، و1003/2 كود 1010 x1، و1005/2 كود 2 x2، و1001/3 كود 1003 x1) وحُظرت بداية الدورة #9، وأعيد تشغيلها عند 22:30:44-50Z فأظهرت نفس 502."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json",
+        "conversation_transcript:L782,L860,L864,L865,L1099"
+      ]
+    },
+    {
+      "record_id": 6,
+      "email": "aazz@1.com",
+      "castle_id": null,
+      "castle_name": "7MOOOOD03",
+      "game_uid": "32229399",
+      "castle_level": 20,
+      "lord_level": null,
+      "power": null,
+      "kingdom_id": "703",
+      "alliance_name": null,
+      "coordinates": {
+        "x": 553,
+        "y": 1037
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": null,
+        "email": null
+      },
+      "lifecycle": {
+        "created_at_utc": null,
+        "ban_detected_utc": "2026-12-09T09:29:24Z",
+        "last_seen_db_updated_utc": null,
+        "lifespan_seconds": null,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "[09:29:24] [aazz@1.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": null,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "CPH2449",
+        "os_version": "13",
+        "device_id": "50a52dd4f0df06d54372ec63fa53d52f",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "4c162d44d8ec",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-12-05T08:24:28.717201+00:00",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": null,
+        "enabled_tasks": [
+          "arena",
+          "city_harvest",
+          "command_hall",
+          "cure_wounded",
+          "daily_quest",
+          "daily_train",
+          "flower",
+          "forge_equipment",
+          "fountain",
+          "hero_trial",
+          "imperial_mausoleum",
+          "mail_rewards",
+          "march_manager",
+          "material_synthesis",
+          "merchant_ship",
+          "pet",
+          "port",
+          "train",
+          "war_medal",
+          "wonder_merchant"
+        ],
+        "march_subtasks": [
+          "gather_resources",
+          "hunt_monsters"
+        ],
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 11,
+        "gate_logins": 10,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "نافذة سجل 2026-12-09 (11 دورة في ذلك اليوم) بصفر أخطاء وصفر 404/504/406؛ حُذفت من قاعدة البيانات وأُزيل ربط البروكسي عند 2026-12-09T12:29:14Z."
+      },
+      "sources": [
+        "ban_diagnosis_report.json",
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json"
+      ]
+    },
+    {
+      "record_id": 7,
+      "email": "aazz@5.com",
+      "castle_id": null,
+      "castle_name": "5za5",
+      "game_uid": "32231773",
+      "castle_level": 20,
+      "lord_level": null,
+      "power": null,
+      "kingdom_id": "703",
+      "alliance_name": null,
+      "coordinates": {
+        "x": 965,
+        "y": 26
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": null,
+        "email": null
+      },
+      "lifecycle": {
+        "created_at_utc": null,
+        "ban_detected_utc": "2026-12-09T09:36:11Z",
+        "last_seen_db_updated_utc": null,
+        "lifespan_seconds": null,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "[09:36:11] [aazz@5.com] ❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": null,
+        "proxy_ip": null,
+        "proxy_port": null,
+        "subnet_24": null,
+        "country_code": null,
+        "city_name": null,
+        "asn_name": null,
+        "asn_number": null
+      },
+      "client_and_fingerprint": {
+        "device_model": "M2102J20SG",
+        "os_version": "11",
+        "device_id": "b354090cd564ca81f0fca8b6865d5026",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "282c9fa545fa",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-29T18:07:02.018890+00:00",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": null,
+        "enabled_tasks": [
+          "arena",
+          "city_harvest",
+          "command_hall",
+          "cure_wounded",
+          "daily_quest",
+          "daily_train",
+          "flower",
+          "forge_equipment",
+          "hero_trial",
+          "mail_rewards",
+          "march_manager",
+          "port",
+          "train",
+          "war_medal"
+        ],
+        "march_subtasks": [
+          "gather_resources",
+          "hunt_monsters"
+        ],
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 10,
+        "gate_logins": 9,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "بصفر أخطاء في نافذة السجل؛ حُذفت من قاعدة البيانات وأُزيل ربط البروكسي عند 2026-12-09T12:29:06Z."
+      },
+      "sources": [
+        "ban_diagnosis_report.json",
+        "reports/ban_investigation_2026-12-12/05_proxies_and_sessions_sanitized.json"
+      ]
+    },
+    {
+      "record_id": 8,
+      "email": "abraheem16160@gmail.com",
+      "castle_id": "sultan_abraheem16160_db97f9ca",
+      "castle_name": "قلعة lord7147636183",
+      "game_uid": "32233000",
+      "castle_level": 14,
+      "lord_level": 19,
+      "power": 46111,
+      "kingdom_id": "703",
+      "alliance_name": "تحالف المايستروحسام",
+      "coordinates": {
+        "x": 1009,
+        "y": 344
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "RmA6ZfppemW0FO5dOkNsN7RtrRN2",
+        "email": "abraheem161616@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-11-30T11:49:23.741801+00:00",
+        "ban_detected_utc": "2026-12-09T13:39:32Z",
+        "last_seen_db_updated_utc": "2026-12-12T20:48:46.796131+00:00",
+        "lifespan_seconds": 784208,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 7,
+        "proxy_ip": "136.0.170.243",
+        "proxy_port": 6246,
+        "subnet_24": "136.0.170.0/24",
+        "country_code": "DE",
+        "city_name": "Frankfurt",
+        "asn_name": "1&1 Versatel Gmbh",
+        "asn_number": 8881
+      },
+      "client_and_fingerprint": {
+        "device_model": "V2338A",
+        "os_version": "13",
+        "device_id": "daea0edccb51ca9657356b66f3ab8930",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "c93cc2f0a49f",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-30T11:49:24.152870+00:00",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": [
+          "port",
+          "mail_rewards",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "building",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "pet",
+          "fountain",
+          "arena",
+          "daily_quest"
+        ],
+        "march_subtasks": [],
+        "hunt_monsters_config": {
+          "enabled": false,
+          "monster_type": "normal",
+          "monster_level": 0,
+          "max_soldier_level_enabled": true,
+          "max_soldier_level": 10
+        }
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 21,
+        "gate_logins": 18,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "بلا أي مسيرات (march_manager معطل) وبصفر أخطاء في نافذة 2026-12-09 (21 دورة قبل الحظر)."
+      },
+      "sources": [
+        "ban_diagnosis_report.json",
+        "reports/ban_investigation_2026-12-12/01_summary_and_timeline.json",
+        "reports/ban_investigation_2026-12-12/04_castles_db_sanitized.json",
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    },
+    {
+      "record_id": 9,
+      "email": "momomf1234@gmail.com",
+      "castle_id": "sultan_momomf1234_74f60f32",
+      "castle_name": "قلعة مليار 1",
+      "game_uid": "32225823",
+      "castle_level": 13,
+      "lord_level": 22,
+      "power": 160125,
+      "kingdom_id": "702",
+      "alliance_name": "مزارع اتحاد المملكه",
+      "coordinates": {
+        "x": 265,
+        "y": 915
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "zYw2InmJibTxFN21ODW5lTOYIsn2",
+        "email": "momom234f1@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-12-01T13:53:20.550047+00:00",
+        "ban_detected_utc": "2026-12-09T19:22:42Z",
+        "last_seen_db_updated_utc": "2026-12-12T20:48:44.750543+00:00",
+        "lifespan_seconds": 710961,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 8,
+        "proxy_ip": "82.21.15.73",
+        "proxy_port": 6833,
+        "subnet_24": "82.21.15.0/24",
+        "country_code": "IT",
+        "city_name": "Milan",
+        "asn_name": "Telecom Italia Sparkle S.P.A.",
+        "asn_number": 6762
+      },
+      "client_and_fingerprint": {
+        "device_model": "V2338A",
+        "os_version": "13",
+        "device_id": "8ac079a344de76ba4da429e37cbe38fe",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "b9eebe93d737",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-12-01T13:53:28.126515+00:00",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": [
+          "port",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "pet",
+          "fountain",
+          "train",
+          "arena",
+          "march_manager",
+          "daily_quest"
+        ],
+        "march_subtasks": [
+          "gather_resources"
+        ],
+        "hunt_monsters_config": {
+          "enabled": false,
+          "monster_type": "normal",
+          "monster_level": 0
+        }
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 26,
+        "gate_logins": 25,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "بلا بناء (building معطل) وبصفر أخطاء؛ رُفض الدخول بالدورة #98 عند 2026-12-09T19:22:42Z."
+      },
+      "sources": [
+        "ban_diagnosis_report.json",
+        "reports/ban_investigation_2026-12-12/01_summary_and_timeline.json",
+        "reports/ban_investigation_2026-12-12/04_castles_db_sanitized.json",
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    },
+    {
+      "record_id": 10,
+      "email": "ebrahimelkholy985l@gmail.com",
+      "castle_id": "sultan_ebrahimelkholy985l_911be1b8",
+      "castle_name": "قلعة lord7147833406",
+      "game_uid": "32035777",
+      "castle_level": 21,
+      "lord_level": 29,
+      "power": 397813,
+      "kingdom_id": "51",
+      "alliance_name": "يا مسهل الحال يارب",
+      "coordinates": {
+        "x": 623,
+        "y": 813
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "yJwk8ZaRzihTZqLTIGENrNu4uJ62",
+        "email": "ahmesh.compiuwsd@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-12-06T18:48:26.296660+00:00",
+        "ban_detected_utc": "2026-12-09T19:36:12Z",
+        "last_seen_db_updated_utc": "2026-12-12T20:48:37.043571+00:00",
+        "lifespan_seconds": 262065,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 8,
+        "proxy_ip": "82.21.15.73",
+        "proxy_port": 6833,
+        "subnet_24": "82.21.15.0/24",
+        "country_code": "IT",
+        "city_name": "Milan",
+        "asn_name": "Telecom Italia Sparkle S.P.A.",
+        "asn_number": 6762
+      },
+      "client_and_fingerprint": {
+        "device_model": "V2338A",
+        "os_version": "13",
+        "device_id": "d4971d3139a76402044f408b3acecb78",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "7ff85f03f44b",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-12-06T18:48:26.664033+00:00",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": [
+          "port",
+          "mail_rewards",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "watermill",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "pet",
+          "fountain",
+          "train",
+          "arena",
+          "march_manager",
+          "daily_quest"
+        ],
+        "march_subtasks": [
+          "hunt_monsters",
+          "gather_resources",
+          "gather_speed_buff"
+        ],
+        "hunt_monsters_config": {
+          "enabled": true,
+          "monster_type": "normal",
+          "monster_level": 2
+        }
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 24,
+        "gate_logins": 23,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "في مملكة قديمة (K51) وبصفر أخطاء في نافذة 2026-12-09 (24 دورة و23 دخول بوابة) قبل 502."
+      },
+      "sources": [
+        "ban_diagnosis_report.json",
+        "reports/ban_investigation_2026-12-12/01_summary_and_timeline.json",
+        "reports/ban_investigation_2026-12-12/04_castles_db_sanitized.json",
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    },
+    {
+      "record_id": 11,
+      "email": "abraheem1616@gmail.com",
+      "castle_id": "sultan_abraheem1616_a03d4312",
+      "castle_name": "قلعة lord7147636186",
+      "game_uid": "32232997",
+      "castle_level": 13,
+      "lord_level": 12,
+      "power": 29774,
+      "kingdom_id": "703",
+      "alliance_name": "",
+      "coordinates": {
+        "x": 15,
+        "y": 112
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "RmA6ZfppemW0FO5dOkNsN7RtrRN2",
+        "email": "abraheem161616@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-11-30T11:46:18.229436+00:00",
+        "ban_detected_utc": "2026-12-11T02:33:33.702784+00:00",
+        "last_seen_db_updated_utc": "2026-12-12T20:48:40.202682+00:00",
+        "lifespan_seconds": null,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 6,
+        "proxy_ip": "82.21.15.89",
+        "proxy_port": 6849,
+        "subnet_24": "82.21.15.0/24",
+        "country_code": "IT",
+        "city_name": "Milan",
+        "asn_name": "Telecom Italia Sparkle S.P.A.",
+        "asn_number": 6762
+      },
+      "client_and_fingerprint": {
+        "device_model": "M2102J20SG",
+        "os_version": "11",
+        "device_id": "05605cdff411ebbf8887d29f6bdabfa6",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "3dd0a4e0c75b",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-30T11:46:18Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": [
+          "port",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "building",
+          "wonder_merchant",
+          "material_synthesis",
+          "alliance",
+          "war_medal",
+          "fountain",
+          "arena",
+          "daily_quest"
+        ],
+        "march_subtasks": [],
+        "hunt_monsters_config": {
+          "enabled": false,
+          "monster_type": "normal",
+          "monster_level": 0
+        }
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": null,
+        "gate_logins": null,
+        "server_errors_before_ban": null,
+        "count_404_kick": null,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "بلا مسيرات (march_manager معطل)؛ ban_detected_utc هنا مأخوذ من updated_at في لقطة 2026-12-12."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/01_summary_and_timeline.json",
+        "reports/ban_investigation_2026-12-12/04_castles_db_sanitized.json",
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    },
+    {
+      "record_id": 12,
+      "email": "abraheem16@gmail.com",
+      "castle_id": "sultan_abraheem16_358592e3",
+      "castle_name": "قلعة lord7147666591",
+      "game_uid": "32202592",
+      "castle_level": 13,
+      "lord_level": 12,
+      "power": 66635,
+      "kingdom_id": "698",
+      "alliance_name": "",
+      "coordinates": {
+        "x": 177,
+        "y": 2
+      },
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "RmA6ZfppemW0FO5dOkNsN7RtrRN2",
+        "email": "abraheem161616@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-11-30T11:17:04.621807+00:00",
+        "ban_detected_utc": "2026-12-11T02:33:36.597202+00:00",
+        "last_seen_db_updated_utc": "2026-12-12T20:48:45.424351+00:00",
+        "lifespan_seconds": null,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-09_to_11_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 4,
+        "proxy_ip": "166.0.42.96",
+        "proxy_port": 6104,
+        "subnet_24": "166.0.42.0/24",
+        "country_code": "DE",
+        "city_name": "Frankfurt",
+        "asn_name": "1&1 Versatel Gmbh",
+        "asn_number": 8881
+      },
+      "client_and_fingerprint": {
+        "device_model": "CPH2305",
+        "os_version": "12",
+        "device_id": "c43c345d5578fdbbc9e54a1a55361f31",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "0aa0721006b2",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-11-30T11:18:11Z",
+        "deployed_game_version": null,
+        "deployed_client_version": null,
+        "deployed_user_agent": null
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": [
+          "port",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "building",
+          "war_medal",
+          "train",
+          "daily_quest"
+        ],
+        "march_subtasks": [],
+        "hunt_monsters_config": {
+          "enabled": false,
+          "monster_type": "normal",
+          "monster_level": 0
+        }
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": null,
+        "gate_logins": null,
+        "server_errors_before_ban": null,
+        "count_404_kick": null,
+        "count_504": null,
+        "count_406": null,
+        "disconnects": null,
+        "notes": "أُضيفت بتاريخ 2026-11-30؛ ban_detected_utc هنا مأخوذ من updated_at في لقطة 2026-12-12 (قبل تدوير السجلات القديمة)."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/01_summary_and_timeline.json",
+        "reports/ban_investigation_2026-12-12/04_castles_db_sanitized.json",
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    },
+    {
+      "record_id": 13,
+      "email": "zardaxx13@gmail.com",
+      "castle_id": "sultan_zardaxx13_b9c6dbc5",
+      "castle_name": "قلعة R3Bdz",
+      "game_uid": "32241643",
+      "castle_level": 21,
+      "lord_level": 32,
+      "power": 463976,
+      "kingdom_id": "700",
+      "alliance_name": "DAMAR",
+      "coordinates": {
+        "x": 700,
+        "y": 641
+      },
+      "gate_endpoint": "47.91.93.57:4046",
+      "owner": {
+        "user_id": "5Ki4WgI9OuhKLNirD4DFLmGACNp1",
+        "email": "r3b39dz@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-12-11T07:25:55.894410+00:00",
+        "ban_detected_utc": "2026-12-12T05:08:04Z",
+        "last_seen_db_updated_utc": "2026-12-12T05:08:04.183010+00:00",
+        "lifespan_seconds": 78128,
+        "in_live_db_as_sealed_latest": false,
+        "wave": "2026-12-12_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 4,
+        "proxy_ip": "166.0.42.96",
+        "proxy_port": 6104,
+        "subnet_24": "166.0.42.0/24",
+        "country_code": "DE",
+        "city_name": "Frankfurt",
+        "asn_name": "1&1 Versatel Gmbh",
+        "asn_number": 8881
+      },
+      "client_and_fingerprint": {
+        "device_model": "ALT-NX1",
+        "os_version": "13",
+        "device_id": "e14cf1e403ed919e2e0ef99771520345",
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": "972d020e2516",
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-12-11T09:35:49Z",
+        "deployed_game_version": "2.88.001",
+        "deployed_client_version": "5.33.0",
+        "deployed_user_agent": "okhttp/3.14.9"
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 30,
+        "enabled_tasks": [
+          "port",
+          "mail_rewards",
+          "merchant_ship",
+          "imperial_mausoleum",
+          "city_harvest",
+          "building",
+          "research",
+          "flower",
+          "wonder_merchant",
+          "material_synthesis",
+          "material_workshop",
+          "forge_equipment",
+          "cure_wounded",
+          "alliance",
+          "war_medal",
+          "daily_train",
+          "pet",
+          "fountain",
+          "train",
+          "arena",
+          "hero_trial",
+          "stamina",
+          "command_hall",
+          "march_manager",
+          "skills",
+          "daily_quest"
+        ],
+        "march_subtasks": [
+          "daily_hunt",
+          "daily_gather",
+          "treasure_escort"
+        ],
+        "hunt_monsters_config": {
+          "enabled": false,
+          "monster_type": "normal",
+          "monster_level": 3,
+          "max_soldier_level_enabled": true,
+          "max_soldier_level": 10
+        }
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 31,
+        "gate_logins": 30,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "ترقّت Lv.16 -> Lv.21 في أول 4 دورات؛ 1,378 أمراً وصفر أخطاء طوال 31 دورة؛ صُدمت بـ 502 عند دخول الدورة #31 (05:08:04Z). حُذفت من قاعدة البيانات بحلول 2026-12-13."
+      },
+      "sources": [
+        "reports/ban_investigation_2026-12-12/01_summary_and_timeline.json",
+        "reports/ban_investigation_2026-12-12/04_castles_db_sanitized.json",
+        "reports/ban_investigation_2026-12-12/08_deployed_code_audit.json"
+      ]
+    },
+    {
+      "record_id": 14,
+      "email": "abraheem06@gmail.com",
+      "castle_id": null,
+      "castle_name": "قلعة lord7147626324",
+      "game_uid": "32242859",
+      "castle_level": 4,
+      "lord_level": null,
+      "power": 732,
+      "kingdom_id": "704",
+      "alliance_name": null,
+      "coordinates": null,
+      "gate_endpoint": null,
+      "owner": {
+        "user_id": "RmA6ZfppemW0FO5dOkNsN7RtrRN2",
+        "email": "abraheem161616@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-12-12T14:29:52.654069+00:00",
+        "ban_detected_utc": "2026-12-12T19:03:54Z",
+        "last_seen_db_updated_utc": "2026-12-12T20:48:49.380942+00:00",
+        "lifespan_seconds": 16441,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-12_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 2,
+        "proxy_ip": "46.203.20.115",
+        "proxy_port": 6616,
+        "subnet_24": "46.203.20.0/24",
+        "country_code": "FR",
+        "city_name": "Paris",
+        "asn_name": "Orange",
+        "asn_number": 5511
+      },
+      "client_and_fingerprint": {
+        "device_model": "V2227A",
+        "os_version": "13",
+        "device_id": null,
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": null,
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-12-12T14:29:53.648830+00:00",
+        "deployed_game_version": "2.88.001",
+        "deployed_client_version": "5.33.0",
+        "deployed_user_agent": "okhttp/3.14.9"
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": null,
+        "march_subtasks": null,
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 6,
+        "gate_logins": 6,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "رابِع قلعة تُحظر لنفس المالك (abraheem161616)؛ رُقّيت من Lv.2 إلى Lv.4 خلال 6 دورات بصفر أخطاء، وأول حالة sealed مؤكدة على البروكسي px=2 (46.203.20.115)."
+      },
+      "sources": [
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    },
+    {
+      "record_id": 15,
+      "email": "zardaxx12@gmail.com",
+      "castle_id": "sultan_zardaxx12_0bb23c7f",
+      "castle_name": "قلعة KONIDZ",
+      "game_uid": "32237116",
+      "castle_level": 24,
+      "lord_level": 46,
+      "power": 1380441,
+      "kingdom_id": "700",
+      "alliance_name": "DAMAR",
+      "coordinates": {
+        "x": 700,
+        "y": 644
+      },
+      "gate_endpoint": "47.91.93.57:4046",
+      "owner": {
+        "user_id": "5Ki4WgI9OuhKLNirD4DFLmGACNp1",
+        "email": "r3b39dz@gmail.com"
+      },
+      "lifecycle": {
+        "created_at_utc": "2026-12-12T11:49:08.237858+00:00",
+        "ban_detected_utc": "2026-12-13T05:30:18Z",
+        "last_seen_db_updated_utc": "2026-12-13T05:30:18.306647+00:00",
+        "lifespan_seconds": 63670,
+        "in_live_db_as_sealed_latest": true,
+        "wave": "2026-12-13_wave"
+      },
+      "ban_details": {
+        "code": "502 2 Be Sealed",
+        "seal_type": 2,
+        "reason": "Too Many Accounts",
+        "status_message": "❌ [حساب محظور] الحساب مجمد أو محظور من إدارة اللعبة: حظر بسبب تعدد الحسابات (Too Many Accounts)"
+      },
+      "network": {
+        "network_mode": "residential",
+        "proxy_index": 4,
+        "proxy_ip": "166.0.42.96",
+        "proxy_port": 6104,
+        "subnet_24": "166.0.42.0/24",
+        "country_code": "DE",
+        "city_name": "Frankfurt",
+        "asn_name": "1&1 Versatel Gmbh",
+        "asn_number": 8881
+      },
+      "client_and_fingerprint": {
+        "device_model": "M2102J20SG",
+        "os_version": "11",
+        "device_id": null,
+        "device_id_unique_in_cache": true,
+        "user_id_sha256_12": null,
+        "session_source": "sdk_passport",
+        "session_cached_at_utc": "2026-12-12T11:49:08.365416+00:00",
+        "deployed_game_version": "2.88.001",
+        "deployed_client_version": "5.33.0",
+        "deployed_user_agent": "okhttp/3.14.9"
+      },
+      "runtime_and_tasks": {
+        "loop_interval_min": 40,
+        "enabled_tasks": [
+          "alliance",
+          "arena",
+          "city_harvest",
+          "daily_quest",
+          "fountain",
+          "imperial_mausoleum",
+          "mail_rewards",
+          "material_synthesis",
+          "merchant_ship",
+          "pet",
+          "port",
+          "war_medal",
+          "wonder_merchant"
+        ],
+        "march_subtasks": [],
+        "hunt_monsters_config": null
+      },
+      "telemetry_before_ban": {
+        "cycles_completed": 23,
+        "gate_logins": 23,
+        "server_errors_before_ban": 0,
+        "count_404_kick": 0,
+        "count_504": 0,
+        "count_406": 0,
+        "disconnects": 0,
+        "notes": "توأم zardaxx11 (Lv.24/K700 على px=2 الناجية). مهمات البناء والبحث والتدريب ومدير المسيرات معطلة كلياً، وبصفر أخطاء طوال 23 دورة؛ حُظرت بالدورة #24 على px=4 (نفس IP حظر zardaxx13) لترفع أعلى مستوى محظور مرصود إلى Lv.24."
+      },
+      "sources": [
+        "ban_data_2026_12_13_zardaxx12.json"
+      ]
+    }
+  ]
+}

@@ -53,6 +53,8 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
         enabled: Boolean(rawHm.enabled ?? false),
         monster_type: (rawHm.monster_type === 'nebula' ? 'nebula' : 'normal') as 'normal' | 'nebula',
         monster_level: Number(rawHm.monster_level ?? 0) || 0,
+        monster_min_level: Number(rawHm.monster_min_level ?? rawHm.monster_level ?? 0) || 0,
+        monster_max_level: Number(rawHm.monster_max_level ?? rawHm.monster_level ?? 0) || 0,
         max_soldier_level_enabled: Boolean(rawHm.max_soldier_level_enabled ?? false),
         max_soldier_level: (() => {
           const v = Number(rawHm.max_soldier_level ?? 10)
@@ -107,6 +109,7 @@ export function mergeCastleConfig(fcConfig: Record<string, unknown>): CastleConf
     city_harvest:       { ...def.city_harvest,       ...((fc.city_harvest       as Record<string, unknown>) || {}) },
     research:           { ...def.research,           ...((fc.research           as Record<string, unknown>) || {}) },
     alliance:           { ...def.alliance,           ...((fc.alliance           as Record<string, unknown>) || {}) },
+    alliance_hunt:      { ...(def.alliance_hunt || { enabled: false }), ...((fc.alliance_hunt as Record<string, unknown>) || {}) },
     port:               { ...def.port,               ...((fc.port               as Record<string, unknown>) || {}) },
     train:              mergeTrain((fc.train          as Record<string, unknown>) || {}),
     pet:                { ...(def.pet || { enabled: false, target_pet: 1256 }), ...((fc.pet as Record<string, unknown>) || {}) },

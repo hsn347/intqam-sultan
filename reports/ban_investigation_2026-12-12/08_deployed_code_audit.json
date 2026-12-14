@@ -1,0 +1,442 @@
+{
+  "collected_at_utc": "2026-12-12T05:46:46Z",
+  "hot_reload_history": [
+    {
+      "ts": "2026-12-11T15:42:20.145658+00:00",
+      "status": "ok",
+      "reloaded": [
+        "tasks.march_manager",
+        "tasks.escort_treasure",
+        "tasks.explore_ruins",
+        "tasks.gather_resources",
+        "tasks.gather_speed_buff",
+        "tasks.hunt_monsters",
+        "tasks.resource_help",
+        "tasks",
+        "core.bot_cycle"
+      ],
+      "duration_ms": 87.83
+    },
+    {
+      "ts": "2026-12-11T15:07:39.115353+00:00",
+      "status": "ok",
+      "reloaded": [
+        "tasks.march_manager",
+        "tasks.escort_treasure",
+        "tasks.explore_ruins",
+        "tasks.gather_resources",
+        "tasks.gather_speed_buff",
+        "tasks.hunt_monsters",
+        "tasks.resource_help",
+        "tasks",
+        "core.bot_cycle"
+      ],
+      "duration_ms": 142.89
+    },
+    {
+      "ts": "2026-12-09T06:15:14.139605+00:00",
+      "status": "ok",
+      "reloaded": [
+        "tasks.march_manager",
+        "tasks.escort_treasure",
+        "tasks.explore_ruins",
+        "tasks.gather_resources",
+        "tasks.gather_speed_buff",
+        "tasks.hunt_monsters",
+        "tasks.resource_help",
+        "tasks",
+        "core.bot_cycle"
+      ],
+      "duration_ms": 410.77
+    },
+    {
+      "ts": "2026-12-07T11:07:52.259707+00:00",
+      "status": "ok",
+      "reloaded": [
+        "tasks.alliance",
+        "tasks",
+        "core.bot_cycle"
+      ],
+      "duration_ms": 77.7
+    },
+    {
+      "ts": "2026-12-07T10:30:36.825831+00:00",
+      "status": "ok",
+      "reloaded": [
+        "tasks.arena",
+        "tasks",
+        "core.bot_cycle"
+      ],
+      "duration_ms": 59.04
+    }
+  ],
+  "matched_identical_count": 50,
+  "different_files_count": 8,
+  "different_files": [
+    {
+      "file": "api_server.py",
+      "vps_sha256": "645c5ad98231cee7",
+      "local_sha256": "fef37d5af33a54c6",
+      "vps_size": 136117,
+      "local_size": 139141,
+      "vps_mtime_utc": "2026-12-06T08:13:32Z"
+    },
+    {
+      "file": "bot_manager.py",
+      "vps_sha256": "958f50aa7bb26d32",
+      "local_sha256": "69a3a8414d49d643",
+      "vps_size": 51479,
+      "local_size": 52459,
+      "vps_mtime_utc": "2026-12-05T10:11:41Z"
+    },
+    {
+      "file": "core/bot_cycle.py",
+      "vps_sha256": "029d20cb02922be8",
+      "local_sha256": "68375fb8a22c12f2",
+      "vps_size": 32653,
+      "local_size": 33656,
+      "vps_mtime_utc": "2026-12-06T06:59:01Z"
+    },
+    {
+      "file": "core/database.py",
+      "vps_sha256": "1a3a363b242949e6",
+      "local_sha256": "c4d2f66449f0b6d6",
+      "vps_size": 123638,
+      "local_size": 123788,
+      "vps_mtime_utc": "2026-12-06T08:22:40Z"
+    },
+    {
+      "file": "core/live_memory.py",
+      "vps_sha256": "c918137a73b12092",
+      "local_sha256": "be659d3bbafbebc4",
+      "vps_size": 221074,
+      "local_size": 225495,
+      "vps_mtime_utc": "2026-12-06T07:39:28Z"
+    },
+    {
+      "file": "core/user_tasks.py",
+      "vps_sha256": "e14764cc004212d3",
+      "local_sha256": "53c4702ad309c53f",
+      "vps_size": 14562,
+      "local_size": 14793,
+      "vps_mtime_utc": "2026-12-06T06:53:46Z"
+    },
+    {
+      "file": "deploy_logic/deploy.py",
+      "vps_sha256": "e5bef3925722fc6c",
+      "local_sha256": "468aac0788c173da",
+      "vps_size": 54935,
+      "local_size": 56036,
+      "vps_mtime_utc": "2026-12-06T06:53:46Z"
+    },
+    {
+      "file": "tasks/__init__.py",
+      "vps_sha256": "431fba08278561be",
+      "local_sha256": "10d14de7ccd98f2f",
+      "vps_size": 2220,
+      "local_size": 2291,
+      "vps_mtime_utc": "2026-12-02T12:03:44Z"
+    }
+  ],
+  "only_on_vps": [
+    "core/packages.py"
+  ],
+  "only_local": [],
+  "vps_files": {
+    "api_server.py": {
+      "size": 136117,
+      "mtime_utc": "2026-12-06T08:13:32Z",
+      "sha256": "645c5ad98231cee71b5741b30bafcbce5485c21a7c5219f117c04fec6851ae88"
+    },
+    "bot_engine.py": {
+      "size": 11169,
+      "mtime_utc": "2026-12-02T11:35:01Z",
+      "sha256": "19e0e369a70532f696f420f8e2d6b1d1ee5e1e79033d366e15af4132b52a6be9"
+    },
+    "bot_manager.py": {
+      "size": 51479,
+      "mtime_utc": "2026-12-05T10:11:41Z",
+      "sha256": "958f50aa7bb26d3264e0e7e5e1d75c474ef0c311a44936fb10eee4e0ebe88ba9"
+    },
+    "core/__init__.py": {
+      "size": 368,
+      "mtime_utc": "2026-10-24T03:29:27Z",
+      "sha256": "9945e62328730033845506ee7c7a8aa0d3e30dca017a3bddd70517796396198c"
+    },
+    "core/bot_cycle.py": {
+      "size": 32653,
+      "mtime_utc": "2026-12-06T06:59:01Z",
+      "sha256": "029d20cb02922be87f53f9ef30d3f0c6932856353bf0f3ebe7fe2acf2ebf955d"
+    },
+    "core/castle_skin.py": {
+      "size": 10154,
+      "mtime_utc": "2026-12-06T08:17:13Z",
+      "sha256": "4fddfd1a13ecefa0270435d6373e573d8da5c54ff53b6a91038b178d64f11f1f"
+    },
+    "core/database.py": {
+      "size": 123638,
+      "mtime_utc": "2026-12-06T08:22:40Z",
+      "sha256": "1a3a363b242949e646432d911672c940dfef51da254360a73234fbd96b8fd68c"
+    },
+    "core/engine_client.py": {
+      "size": 75227,
+      "mtime_utc": "2026-12-06T08:22:40Z",
+      "sha256": "cbd403d2a2d3a14e2db2532fb6a0bf5c8fb9bd2dc78c62a87f0f3e3c5101ab82"
+    },
+    "core/game_client.py": {
+      "size": 119224,
+      "mtime_utc": "2026-12-05T10:10:15Z",
+      "sha256": "dc3e989d1aeb60cfb56775cb15a30c1b6f1801a43d61fa4ed19094d4ed65b91a"
+    },
+    "core/hot_reload.py": {
+      "size": 34784,
+      "mtime_utc": "2026-12-06T06:53:46Z",
+      "sha256": "ed46b863b72ffa1c4aacb97602854380d6137919ac9a600fe6a22db900051685"
+    },
+    "core/live_memory.py": {
+      "size": 221074,
+      "mtime_utc": "2026-12-06T07:39:28Z",
+      "sha256": "c918137a73b120925763ef751010472674dccd3b848eec1857aa866ef5df7f24"
+    },
+    "core/packages.py": {
+      "size": 17340,
+      "mtime_utc": "2026-12-02T08:16:56Z",
+      "sha256": "4360f75f920446755514941cbda255674fdc4a87e059c52308317e7d265efbf3"
+    },
+    "core/proxy_manager.py": {
+      "size": 568,
+      "mtime_utc": "2026-11-24T21:12:59Z",
+      "sha256": "b378e78f15a5706b9d654229f6e3b4c0a45b485d0a787ed5b07172e05d1b9a87"
+    },
+    "core/tenants.py": {
+      "size": 4394,
+      "mtime_utc": "2026-12-06T07:58:06Z",
+      "sha256": "c724c9b1c6c05ab61929b9bc11f24781bbc22dd42bcfa2f7e41de02614a81c00"
+    },
+    "core/user_tasks.py": {
+      "size": 14562,
+      "mtime_utc": "2026-12-06T06:53:46Z",
+      "sha256": "e14764cc004212d392e718ff0b73e6b2ab368ef640aacc9f06460e6798700436"
+    },
+    "proxy/__init__.py": {
+      "size": 1549,
+      "mtime_utc": "2026-12-05T10:08:58Z",
+      "sha256": "c3d389a9c3fabd29b69fc28c53ca414333a2557bed83b4cdf2bd17998e5de106"
+    },
+    "proxy/proxy_manager.py": {
+      "size": 64398,
+      "mtime_utc": "2026-12-05T10:08:58Z",
+      "sha256": "da62d2af831bec40d0885d4a8e8db791376bd1ff7b363786371ef4859f9fda9a"
+    },
+    "tasks/__init__.py": {
+      "size": 2220,
+      "mtime_utc": "2026-12-02T12:03:44Z",
+      "sha256": "431fba08278561be637f0ea4b3f800783e44057e06cd4b9a42177764c523c238"
+    },
+    "tasks/alliance.py": {
+      "size": 76681,
+      "mtime_utc": "2026-12-07T11:07:51Z",
+      "sha256": "db996354090f1059a428ef817d071674472c28ff904e64229c778188bee0643e"
+    },
+    "tasks/arena.py": {
+      "size": 43290,
+      "mtime_utc": "2026-12-07T10:30:35Z",
+      "sha256": "9bc723a82ab79814e956b9c8bad4cacedb0d0f06b7176a159fa0c3d7def21bb4"
+    },
+    "tasks/base_task.py": {
+      "size": 508241,
+      "mtime_utc": "2026-12-07T07:47:00Z",
+      "sha256": "5de8d2816095708ef1017562e7c68a28a9e7159dbaed2eaca2ae78022e29b544"
+    },
+    "tasks/building.py": {
+      "size": 123654,
+      "mtime_utc": "2026-12-06T04:50:31Z",
+      "sha256": "943301769668b7535f2d1d4cd79c39e04aaab27af0384000278c70bb8d2e3ed1"
+    },
+    "tasks/city_harvest.py": {
+      "size": 8055,
+      "mtime_utc": "2026-11-28T21:41:52Z",
+      "sha256": "70fde829307c67f425294df1b040c70622fe267760cab67879225ed04077cf5f"
+    },
+    "tasks/command_hall.py": {
+      "size": 49442,
+      "mtime_utc": "2026-12-02T13:03:49Z",
+      "sha256": "a0d00b968ba5661eaebc854878798f8a446ee6e786687e68ae1e07f7a7f7dae5"
+    },
+    "tasks/cure_wounded.py": {
+      "size": 28112,
+      "mtime_utc": "2026-12-06T05:55:46Z",
+      "sha256": "366770863146074d89774aa9d8f8d71e7f65a728a9682e47b37f03c50b791b50"
+    },
+    "tasks/daily_quest.py": {
+      "size": 35875,
+      "mtime_utc": "2026-11-25T10:07:45Z",
+      "sha256": "5c005ee5a3503352d8bdd3e3f43638fa8b325b541d4592fd7f4165455ded3863"
+    },
+    "tasks/daily_train.py": {
+      "size": 18952,
+      "mtime_utc": "2026-12-07T07:59:24Z",
+      "sha256": "9c8a4a6a849d964f1d6cc86e91e709fbc07ea694682d3caf1d290ca0942f1353"
+    },
+    "tasks/escort_treasure.py": {
+      "size": 36724,
+      "mtime_utc": "2026-11-25T09:52:17Z",
+      "sha256": "9abdd549cf06d8126e25d2c6178c278644011fb8a021cbdb16dff0f6d48431fb"
+    },
+    "tasks/exclude_manager.py": {
+      "size": 31323,
+      "mtime_utc": "2026-11-25T09:55:08Z",
+      "sha256": "7fe6328b500e6e232d4e2b13ec0b8eeb6c0e70c5a2efd430a19224861147b603"
+    },
+    "tasks/explore_ruins.py": {
+      "size": 45218,
+      "mtime_utc": "2026-12-01T19:28:03Z",
+      "sha256": "48fcd836188780609df01cb823dfbb0d790b11e324223abd06396b013be8309b"
+    },
+    "tasks/flower.py": {
+      "size": 29044,
+      "mtime_utc": "2026-12-07T07:47:00Z",
+      "sha256": "0700b818f32f62c2d6753f2c7430d8b75860d089968b57a489ab3a31f486b2c9"
+    },
+    "tasks/forge_equipment.py": {
+      "size": 38933,
+      "mtime_utc": "2026-11-28T21:29:20Z",
+      "sha256": "f63ae1756a7245ff602e46b93b743c4142062bbaa932382b0b795e2eab7d2cf4"
+    },
+    "tasks/gather_resources.py": {
+      "size": 33289,
+      "mtime_utc": "2026-12-07T09:26:23Z",
+      "sha256": "e18ddb16c9726650a32cff8ba9b10c632fe4af1d0ae741bcfc2a016b99f94f95"
+    },
+    "tasks/gather_speed_buff.py": {
+      "size": 22521,
+      "mtime_utc": "2026-11-25T12:17:34Z",
+      "sha256": "8635fc410b4d35282a84294fa350140ad32e92007079ef9cc83af48d2ed8658f"
+    },
+    "tasks/hero_trial.py": {
+      "size": 19761,
+      "mtime_utc": "2026-12-06T06:47:39Z",
+      "sha256": "efdb3b56fbff31129580295810f15e657a2675fd0a18ac8b71ad2a649e5310e6"
+    },
+    "tasks/hunt_monsters.py": {
+      "size": 55352,
+      "mtime_utc": "2026-12-11T15:42:18Z",
+      "sha256": "6bdda8020e88df5cb323b72fbe52766fd1e9d162fadf7e89d932b8af8aa4aa32"
+    },
+    "tasks/imperial_mausoleum.py": {
+      "size": 13251,
+      "mtime_utc": "2026-11-29T12:40:03Z",
+      "sha256": "465ee803e78686ac7d7695830ebf7ec4ecf4aad802105cd54c08556df8336859"
+    },
+    "tasks/mail_rewards.py": {
+      "size": 15823,
+      "mtime_utc": "2026-12-02T12:33:01Z",
+      "sha256": "daae8e3d1fe76a8fea61a1654a6603de44319d6a0c0e4211279ac1a3e758cfb5"
+    },
+    "tasks/march_capacity.py": {
+      "size": 78723,
+      "mtime_utc": "2026-12-04T15:43:33Z",
+      "sha256": "34b1444279a7b553dc23322ef98b72f2d9bb85cbacd5dbcfed7038af789e0bb7"
+    },
+    "tasks/march_manager.py": {
+      "size": 217437,
+      "mtime_utc": "2026-12-11T15:42:19Z",
+      "sha256": "99d3e985d1a6857be5fe003d9e32b0867e3546ab74f2830deeb289570997bc82"
+    },
+    "tasks/material_synthesis.py": {
+      "size": 11219,
+      "mtime_utc": "2026-11-25T10:07:18Z",
+      "sha256": "1302c471e24f49665458aa3f43f4fd146d4eead774d51898ef2838db91dc8fc8"
+    },
+    "tasks/material_workshop.py": {
+      "size": 10562,
+      "mtime_utc": "2026-11-29T12:49:41Z",
+      "sha256": "05fc155a1ac9c5b29f32f96c44c3e11646c32357882841264aadf7f29ec3d5dd"
+    },
+    "tasks/merchant_ship.py": {
+      "size": 5292,
+      "mtime_utc": "2026-11-29T12:45:37Z",
+      "sha256": "cf09709d9525258aa80202c8292e7408933d5350de96ab21a3a2a89cd03d27c2"
+    },
+    "tasks/pet.py": {
+      "size": 18412,
+      "mtime_utc": "2026-11-25T10:07:43Z",
+      "sha256": "6a89603385c1a65f164ce3a0202b6020bdcc4b4e682d082216f7500a4f5ec73f"
+    },
+    "tasks/port.py": {
+      "size": 3792,
+      "mtime_utc": "2026-11-28T11:46:44Z",
+      "sha256": "1f3e2de280805b474254b7333b1ce0892c4b8ed3070cebb243df8bfa6e7d0dc7"
+    },
+    "tasks/research.py": {
+      "size": 20792,
+      "mtime_utc": "2026-11-25T10:07:09Z",
+      "sha256": "c60e933a9b4b25984e3599a962fbc84e045317807ef9669838e3ab58b1e553f3"
+    },
+    "tasks/resource_help.py": {
+      "size": 54418,
+      "mtime_utc": "2026-11-25T09:52:23Z",
+      "sha256": "8277d4a86491db69accf9614f19416132a461955d1ab82f650f60d41c20ef3c9"
+    },
+    "tasks/shield.py": {
+      "size": 13901,
+      "mtime_utc": "2026-11-25T09:59:11Z",
+      "sha256": "cef0bbb90a9aa524f7f4ef1870e0c4775241e852e59cb9810e5798936cb20d7a"
+    },
+    "tasks/skills.py": {
+      "size": 9192,
+      "mtime_utc": "2026-11-28T20:56:21Z",
+      "sha256": "ceec23caf31bf709950143ebefc71ac53ecd7edbc168c53d5a45e01965bcf36c"
+    },
+    "tasks/stamina.py": {
+      "size": 14453,
+      "mtime_utc": "2026-11-25T10:25:21Z",
+      "sha256": "36be2f425c77231487708908474cd60cd5ff4b1f2e76bc92fce704994b503f07"
+    },
+    "tasks/train.py": {
+      "size": 60203,
+      "mtime_utc": "2026-12-07T07:59:24Z",
+      "sha256": "cc594736cdda35fc2a8d2406c5c3164b8c3e568d574176e8d1774d64249c8946"
+    },
+    "tasks/treasure.py": {
+      "size": 16065,
+      "mtime_utc": "2026-11-28T21:15:06Z",
+      "sha256": "60ddc9c8539572e8e792b36142eb4fe10a2635c140665be4cc01d1cd377061ac"
+    },
+    "tasks/war_medal.py": {
+      "size": 9542,
+      "mtime_utc": "2026-12-06T04:31:32Z",
+      "sha256": "81777dfefa811c94b0337f75e4f6852adb48cbd77bdc8ad21098d6d85423e32f"
+    },
+    "tasks/watermill.py": {
+      "size": 15722,
+      "mtime_utc": "2026-11-25T09:59:15Z",
+      "sha256": "b5c441faea36a33da168a9b58f61caf80e90fa863e70b66a1ceda07d97b59c8e"
+    },
+    "tasks/wonder_merchant.py": {
+      "size": 13585,
+      "mtime_utc": "2026-11-25T10:07:17Z",
+      "sha256": "0dd4ac43e5e945fbfbde0eeb6ab9820b346c2738d56d337d689090b570348ef5"
+    },
+    "deploy_logic/__init__.py": {
+      "size": 156,
+      "mtime_utc": "2026-11-24T22:56:30Z",
+      "sha256": "41c30f8244d5cc21f09a67a9265f76dc1d22785c63bcac9d1c7a02b40b415ca7"
+    },
+    "deploy_logic/config.py": {
+      "size": 22624,
+      "mtime_utc": "2026-12-03T08:52:36Z",
+      "sha256": "d22d1d28814186b69ded89c8ed8501e7e3a47f4d50ae324f26d4108a5a742ac5"
+    },
+    "deploy_logic/deploy.py": {
+      "size": 54935,
+      "mtime_utc": "2026-12-06T06:53:46Z",
+      "sha256": "e5bef3925722fc6c6fd487fd004069dd468263442e6843b921782fb857bb14fc"
+    },
+    "deploy_logic/deploy_initial.py": {
+      "size": 19026,
+      "mtime_utc": "2026-11-25T15:51:04Z",
+      "sha256": "412699e4ea20bc2d0c0c21fbca398b406f8acc1dc859e5ae931933820753410d"
+    }
+  }
+}
